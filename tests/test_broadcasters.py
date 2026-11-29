@@ -40,6 +40,33 @@ def test_provider_and_worker_contract(cls, url, video, monkeypatch):
     assert episode.video_identity["season"] == 2
 
 
+@pytest.mark.parametrize("fmt", ["mp4", "mkv"])
+def test_routed_output_keeps_the_chosen_format(video, monkeypatch, tmp_path, fmt):
+    """Movie/show destinations used to save every broadcast as .mkv."""
+    monkeypatch.setattr(ZDFEpisode, "_fetch", lambda self: video)
+    monkeypatch.setenv(
+        "H0MELAB_NAMING_TEMPLATE",
+        f"{{title}}/Season {{season}}/{{title}} S{{season}}E{{episode}}.{fmt}",
+    )
+    episode = ZDFEpisode(ZDF_URL, selected_path=str(tmp_path))
+    episode._video_identity = episode.video_identity
+    episode._video_root = tmp_path
+    episode._media_variant = "German Dub"
+    path = episode._episode_path
+    assert path.suffix == "." + fmt
+    assert path.parent == tmp_path / "Test show" / "Season 02"
+
+
+def test_unrouted_output_keeps_the_chosen_format(video, monkeypatch, tmp_path):
+    monkeypatch.setattr(ZDFEpisode, "_fetch", lambda self: video)
+    monkeypatch.setenv(
+        "H0MELAB_NAMING_TEMPLATE",
+        "{title}/Season {season}/{title} S{season}E{episode}.MP4",
+    )
+    path = ZDFEpisode(ZDF_URL, selected_path=str(tmp_path))._episode_path
+    assert path.suffix == ".mp4"
+
+
 @pytest.mark.parametrize(
     "url",
     [

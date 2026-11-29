@@ -161,6 +161,17 @@ class BroadcasterEpisode:
         )
 
     @property
+    def _file_extension(self):
+        """The output format from the settings, mkv or mp4.
+
+        The movie/show destinations build their path from this, so without it
+        a broadcast always landed as .mkv whatever format was chosen.
+        """
+        template = os.getenv("H0MELAB_NAMING_TEMPLATE", NAMING_TEMPLATE)
+        extension = Path(template).suffix.lower().lstrip(".")
+        return extension if extension in ("mkv", "mp4") else "mkv"
+
+    @property
     def _episode_path(self):
         from ...web.media_files import episode_path, routed_episode_path
 
@@ -168,9 +179,7 @@ class BroadcasterEpisode:
             return routed
         root = Path(self.selected_path).expanduser().absolute()
         template = os.getenv("H0MELAB_NAMING_TEMPLATE", NAMING_TEMPLATE)
-        extension = Path(template).suffix.lower()
-        if extension not in (".mkv", ".mp4"):
-            extension = ".mkv"
+        extension = "." + self._file_extension
         if self.is_movie:
             # Stable source ID avoids collisions between equally named clips.
             content_key = hashlib.sha256(self.video.id.encode()).hexdigest()[:10]
