@@ -21,7 +21,11 @@ try:
     )
     from ...extractors import provider_functions
     from ..common import ProviderData, clean_title
-    from ..common.common import check_downloaded, movie_folder_enabled
+    from ..common.common import (
+        check_downloaded,
+        existing_title_folder,
+        movie_folder_enabled,
+    )
     from ..common.common import (
         download as episode_download,
     )
@@ -46,6 +50,7 @@ except ImportError:
         ProviderData,
         check_downloaded,
         clean_title,
+        existing_title_folder,
         movie_folder_enabled,
     )
     from h0melab.models.common import (
@@ -1134,10 +1139,14 @@ class MegaKinoEpisode:
                 folder_name = clean_title(
                     self.title_cleaned or self.title or "MegaKino"
                 )
-                self.__base_folder = Path(self.selected_path) / folder_name
+                self.__base_folder = existing_title_folder(
+                    self.selected_path, folder_name, folder_name
+                )
             elif movie_folder_enabled():
                 folder_name = f"{self.title_cleaned} ({self.release_year})"
-                self.__base_folder = Path(self.selected_path) / folder_name
+                self.__base_folder = existing_title_folder(
+                    self.selected_path, folder_name, self.title_cleaned
+                )
             else:
                 self.__base_folder = Path(self.selected_path)
         return self.__base_folder

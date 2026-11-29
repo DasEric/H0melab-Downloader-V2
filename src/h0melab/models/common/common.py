@@ -927,6 +927,63 @@ def movie_folder_enabled():
     return os.getenv("H0MELAB_MOVIE_FOLDER", "1") != "0"
 
 
+_FOLDER_YEAR_RE = re.compile(r"\((\d{4})")
+_FOLDER_IMDB_RE = re.compile(r"tt\d{5,}", re.IGNORECASE)
+
+
+def _folder_markers(name):
+    year = _FOLDER_YEAR_RE.search(name)
+    imdb = _FOLDER_IMDB_RE.search(name)
+    return (
+        year.group(1) if year else None,
+        imdb.group(0).lower() if imdb else None,
+    )
+
+
+def existing_title_folder(parent, folder_name, title):
+    """Folder in ``parent`` to download ``title`` into.
+
+    A title that is already on disk under another name keeps its folder, so
+    "Show (2023) [imdbid-tt123]" lands in an existing "Show (2023)" rather
+    than next to it. A folder only counts when its year and IMDb id, where
+    both names carry one, agree with ``folder_name``: "Show (1999)" is a
+    different show. Several candidates that cannot be told apart leave the
+    new name as it is.
+    """
+    parent = Path(parent)
+    wanted = parent / folder_name
+    if not title or wanted.is_dir() or not parent.is_dir():
+        return wanted
+
+    from ...web.media import folder_matches_title
+
+    try:
+        entries = [entry for entry in parent.iterdir() if entry.is_dir()]
+    except OSError:
+        return wanted
+
+    year, imdb = _folder_markers(folder_name)
+    candidates = []
+    for entry in entries:
+        if not folder_matches_title(entry.name, title):
+            continue
+        other_year, other_imdb = _folder_markers(entry.name)
+        if year and other_year and year != other_year:
+            continue
+        if imdb and other_imdb and imdb != other_imdb:
+            continue
+        # how sure the match is: a shared IMDb id beats a shared year
+        score = (bool(imdb and imdb == other_imdb), bool(year and year == other_year))
+        candidates.append((score, entry))
+
+    if not candidates:
+        return wanted
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    if len(candidates) > 1 and candidates[0][0] == candidates[1][0]:
+        return wanted
+    return candidates[0][1]
+
+
 def _requested_subtitle_language(owner):
     from .subtitles import normalize_subtitle_language
 

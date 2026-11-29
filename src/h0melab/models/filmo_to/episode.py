@@ -8,7 +8,12 @@ from urllib.parse import quote, urljoin, urlparse
 
 from ...config import Audio, Subtitles, build_provider_attempt_order
 from ...extractors import provider_functions
-from ..common import ProviderData, check_downloaded, movie_folder_enabled
+from ..common import (
+    ProviderData,
+    check_downloaded,
+    existing_title_folder,
+    movie_folder_enabled,
+)
 from ..common.common import clean_title
 from ..common.common import download as episode_download
 from ..common.common import syncplay as episode_syncplay
@@ -305,7 +310,9 @@ class FilmoEpisode:
         path = Path(self.selected_path).expanduser()
         if not path.is_absolute():
             path = Path.home() / path
-        return path / self._file_name if movie_folder_enabled() else path
+        if not movie_folder_enabled():
+            return path
+        return existing_title_folder(path, self._file_name, self.title_cleaned)
 
     @property
     def _folder_path(self):

@@ -8,7 +8,7 @@ from ...extractors.provider.hanime_tv import (
     fetch_hanime_api_data,
     get_direct_link_from_hanime_tv,
 )
-from ..common import check_downloaded, clean_title
+from ..common import check_downloaded, clean_title, existing_title_folder
 from ..common.common import (
     download_hanime as episode_download,
 )
@@ -313,7 +313,9 @@ class HanimeTVEpisode:
                 )
                 # Strip empty imdbid markers from folder name
                 folder_str = re.sub(r"\s*\[imdbid-\]\s*", "", folder_str).strip()
-                self.__base_folder = Path(self.selected_path) / folder_str
+                self.__base_folder = existing_title_folder(
+                    self.selected_path, folder_str, self.series.title_cleaned
+                )
         return self.__base_folder
 
     @property

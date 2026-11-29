@@ -15,7 +15,7 @@ from ...config import (
     logger,
 )
 from ...extractors import provider_functions
-from ..common import ProviderData, check_downloaded
+from ..common import ProviderData, check_downloaded, existing_title_folder
 from ..common.common import (
     download as episode_download,
 )
@@ -212,7 +212,9 @@ class AniworldEpisode:
                     language=self.selected_language,
                     resolution=getattr(self, "_resolution", "unknown"),
                 )
-                self.__base_folder = Path(self.selected_path) / folder_str
+                self.__base_folder = existing_title_folder(
+                    self.selected_path, folder_str, self.series.title_cleaned
+                )
         return self.__base_folder
 
     @property

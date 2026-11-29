@@ -14,7 +14,12 @@ try:
         logger,
     )
     from ...extractors import provider_functions
-    from ..common import ProviderData, check_downloaded, movie_folder_enabled
+    from ..common import (
+        ProviderData,
+        check_downloaded,
+        existing_title_folder,
+        movie_folder_enabled,
+    )
     from ..common.common import clean_title
     from ..common.common import (
         download as episode_download,
@@ -41,6 +46,7 @@ except ImportError:
         ProviderData,
         check_downloaded,
         clean_title,
+        existing_title_folder,
         movie_folder_enabled,
     )
     from h0melab.models.common import (
@@ -353,7 +359,9 @@ class FilmPalastEpisode:
     def _base_folder(self):
         if self.__base_folder is None:
             if movie_folder_enabled():
-                self.__base_folder = Path(self.selected_path) / self._movie_basename
+                self.__base_folder = existing_title_folder(
+                    self.selected_path, self._movie_basename, self.title_cleaned
+                )
             else:
                 self.__base_folder = Path(self.selected_path)
         return self.__base_folder
