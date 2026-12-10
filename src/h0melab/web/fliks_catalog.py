@@ -105,7 +105,11 @@ def relay(path, params):
         raise RelayError("too many or too long parameters")
     if not tmdb.configured():
         raise RelayError("TMDB is not configured in the downloader")
+    # `scope=all`: Fliks matching files already on disk (an import); every TMDB hit counts.
+    every = params.pop("scope", None) == "all"
     found = SEARCH.fullmatch(path)
+    if found and every:
+        return tmdb.raw(path, params)
     if found:
         return _search(found.group(1), path, params)
     if path in LISTS:

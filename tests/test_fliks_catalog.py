@@ -227,6 +227,29 @@ def test_series_search_uses_the_series_sites(setup, monkeypatch):
     assert [i["id"] for i in body["results"]] == [70523]
 
 
+def test_an_import_match_gets_every_tmdb_hit(setup, monkeypatch):
+    asked = []
+
+    def search(site, keyword):
+        asked.append(site)
+        return []
+
+    monkeypatch.setattr(sitesearch, "search", search)
+    monkeypatch.setattr(fliks, "library_tmdb_ids", lambda kind: {157336})
+    status, body, _ = fliks_catalog.relay(
+        "/search/movie", {"query": "space", "scope": "all", "language": "de-DE"}
+    )
+    assert status == 200
+    assert [i["id"] for i in body["results"]] == [157336, 27205, 1]
+    assert asked == []
+    assert setup[-1] == ("/search/movie", {"query": "space", "language": "de-DE"})
+
+
+def test_scope_all_does_not_open_other_paths(setup):
+    with pytest.raises(fliks_catalog.RelayError):
+        fliks_catalog.relay("/account", {"scope": "all"})
+
+
 def test_tmdb_errors_pass_through(setup, monkeypatch):
     monkeypatch.setattr(tmdb, "raw", lambda path, params: (429, {"x": 1}, "3"))
     assert fliks_catalog.relay("/search/movie", {"query": "x"}) == (429, {"x": 1}, "3")
