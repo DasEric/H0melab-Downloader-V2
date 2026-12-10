@@ -787,6 +787,22 @@
           </div>
           <p class="integration-status hint" id="seerrSettingsStatus" role="status" aria-live="polite"></p>
         </section>
+        <section class="card integration-settings" id="fliksSettings">
+          <h2><i class="fa-solid fa-film" aria-hidden="true"></i> Fliks</h2>
+          <label class="checkbox"><input type="checkbox" id="fliksEnabled" /> Fliks-Anfragen automatisch herunterladen</label>
+          <label class="field"><span class="field-label">Server-URL (aus dem Downloader erreichbar)</span><input id="fliksUrl" type="url" placeholder="http://fliks:4848" /></label>
+          <label class="field"><span class="field-label">API-Key</span><input id="fliksKey" type="password" autocomplete="new-password" placeholder="fka_…; leer = unverändert" /></label>
+          <label class="checkbox"><input id="fliksClearKey" type="checkbox" /> Gespeicherten API-Key löschen</label>
+          <label class="field"><span class="field-label">Abfrageintervall (Sekunden)</span><input id="fliksInterval" type="number" min="30" max="86400" step="1" /></label>
+          <p class="hint">In Fliks unter Administration → API-Keys einen Schlüssel mit dem Recht <code>requests.manage</code> anlegen und die Film- und Serienbibliotheken freigeben. Der Downloader holt genehmigte Film- und Serienanfragen ab und lädt sie wie Seerr-Anfragen in die Film- und Serienziele. Diese Ziele auf die Bibliotheksordner von Fliks legen und dort die Ordnerüberwachung einschalten, dann übernimmt Fliks die Dateien und markiert die Anfrage als verfügbar.</p>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="saveFliks">Speichern</button>
+            <button type="button" class="btn btn-secondary" id="testFliks">Verbindung testen</button>
+            <button type="button" class="btn btn-secondary" id="syncFliks">Jetzt abfragen</button>
+            <a class="btn btn-secondary" href="{{ url_for('pages.seerr_page') }}">Anfragen</a>
+          </div>
+          <p class="integration-status hint" id="fliksStatus" role="status" aria-live="polite"></p>
+        </section>
         <section class="card">
           <h2 data-i18n="settings.tmdb">TMDB</h2>
           <p class="hint" data-i18n="settings.tmdb_hint">Used for movie metadata and the Upcoming watchlist. The key is stored as a secret and is never returned or exported.</p>
@@ -918,6 +934,7 @@
 <script defer src="{{ url_for('static', filename='jellyfin-settings.js') }}?v={{ app_version }}-library-select-v3"></script>
 <script defer src="{{ url_for('static', filename='soulseek-settings.js') }}?v={{ app_version }}-soulseek-v5"></script>
 <script defer src="{{ url_for('static', filename='seerr-settings.js') }}?v={{ app_version }}"></script>
+<script defer src="{{ url_for('static', filename='fliks-settings.js') }}?v={{ app_version }}"></script>
 <script>
   window.AUTH_ENABLED = {{ auth_enabled | tojson }};
 </script>

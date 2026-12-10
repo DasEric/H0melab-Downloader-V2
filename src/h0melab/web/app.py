@@ -232,6 +232,8 @@ def _start_background_services():
     autosync.ensure_started()
     from . import upcoming
     upcoming.ensure_started()
+    from . import fliks
+    fliks.ensure_started()
     try:
         from . import soulseek_runtime
 

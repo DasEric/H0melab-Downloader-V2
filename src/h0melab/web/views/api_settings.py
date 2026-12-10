@@ -65,6 +65,11 @@ def update_settings():
         from ..seerr import settings
 
         result["seerr"] = settings()
+    if "fliks" in data:
+        from .. import fliks
+
+        result["fliks"] = fliks.settings()
+        fliks.wake()
     return jsonify(result)
 
 

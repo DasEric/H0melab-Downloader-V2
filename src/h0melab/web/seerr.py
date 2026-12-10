@@ -234,16 +234,23 @@ def accept(payload):
                         "Request ID already refers to different media or seasons"
                     )
             return old["queue_id"], False
+        fliks = payload.get("source") == "fliks"
+        label = (
+            f"Fliks #{payload['fliks_request_id']}"
+            if fliks
+            else f"Seerr #{payload['request_id']}"
+        )
+        key = payload["request_key"] if fliks else f"seerr:{payload['request_id']}"
         cur = conn.execute(
             """INSERT INTO download_queue
             (title,series_url,episodes,total_episodes,language,provider,source,payload_version,request_key)
             VALUES (?,?,'[]',0,?,?,'seerr',3,?)""",
             (
-                payload["title"] or f"Seerr #{payload['request_id']}",
+                payload["title"] or label,
                 "",
                 os.environ.get("H0MELAB_LANGUAGE", "German Dub"),
                 os.environ.get("H0MELAB_PROVIDER", "VOE") or "VOE",
-                f"seerr:{payload['request_id']}",
+                key,
             ),
         )
         qid = cur.lastrowid

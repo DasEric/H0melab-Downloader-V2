@@ -24,7 +24,10 @@
         const identity = row.identity || row.payload;
         const h = document.createElement('h2'); h.textContent=identity.title || `Anfrage #${row.request_id}`; card.append(h);
         for (const [label,value] of Object.entries({
-          'Seerr-ID':row.request_id,'Medientyp':identity.media_type,'TMDB-ID':identity.tmdb_id,
+          ...(row.payload.source === 'fliks'
+            ? {'Quelle':'Fliks','Fliks-ID':row.payload.fliks_request_id}
+            : {'Seerr-ID':row.request_id}),
+          'Medientyp':identity.media_type,'TMDB-ID':identity.tmdb_id,
           'IMDb-ID':identity.imdb_id,'Jahr':identity.release_year,'Staffeln':row.payload.seasons.join(', '),
           'Identitätsprüfung':row.identity_status,'Verarbeitung':row.status,'Ziel':row.target_path,
           'Automatische Wiederholungen':row.retry_count || 0,

@@ -360,7 +360,12 @@ def prepare(item):
         return False
     request = seerr.get_request(queue_id=item["id"])
     payload = request["payload"]
-    if not seerr.enabled():
+    if payload.get("source") == "fliks":
+        from . import fliks
+
+        if not fliks.enabled():
+            return review(item, "Fliks integration is disabled; enable it before retrying")
+    elif not seerr.enabled():
         return review(item, "Seerr integration is disabled; enable it before retrying")
     try:
         seerr.notify(request["request_id"], "approved_request", item["title"])

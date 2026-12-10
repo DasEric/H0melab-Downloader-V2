@@ -496,7 +496,7 @@ def _persist_settings(updates):
 # Read / write
 # ---------------------------------------------------------------------------
 def read_settings():
-    from . import jellyfin, plex, seerr, soulseek
+    from . import fliks, jellyfin, plex, seerr, soulseek
 
     return {
         "download_path": str(paths.default_download_path()),
@@ -543,6 +543,7 @@ def read_settings():
         "discord": discord_settings(),
         "tmdb": tmdb_settings(),
         "seerr": seerr.settings(),
+        "fliks": fliks.settings(),
         "jellyfin": jellyfin.settings(),
         "plex": plex.settings(),
         "soulseek": soulseek.settings(),
@@ -718,6 +719,9 @@ def update_settings(data):
     if "seerr" in data:
         from .seerr import collect_settings
         collect_settings(data["seerr"], updates)
+    if "fliks" in data:
+        from .fliks import collect_settings
+        collect_settings(data["fliks"], updates)
 
     if "plex" in data:
         from .plex import collect_settings
