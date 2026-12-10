@@ -408,9 +408,6 @@ def prepare(item):
         seerr_inventory.discover(root, identity, payload["seasons"])
         from . import seerr_files
 
-        # Files already in the title's folder, or already held by Fliks, are done.
-        seerr_files.adopt_existing(root, identity, payload["seasons"], payload)
-
         canonical_seasons = {}
         if identity["media_type"] == "tv":
             seasons = payload["seasons"]
@@ -448,6 +445,19 @@ def prepare(item):
                     "_receipt_only": True,
                 }
             ]
+        # Files already in the title's folder, already held by Fliks, or in an
+        # older folder of the same title (moved over) are done.
+        seerr_files.adopt_existing(
+            root,
+            identity,
+            payload["seasons"],
+            payload,
+            episodes={
+                (number, episode["episode_number"]): episode
+                for number, episodes in canonical_seasons.items()
+                for episode in episodes
+            },
+        )
         if receipt_entries and all(
             seerr_files.existing(entry) for entry in receipt_entries
         ):

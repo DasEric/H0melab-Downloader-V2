@@ -338,3 +338,109 @@ def test_schema_has_the_fliks_files_table():
         seerr.schema(conn)
         columns = [r[1] for r in conn.execute("PRAGMA table_info(seerr_fliks_files)")]
     assert columns == ["media_type", "tmdb_id", "season", "episode"]
+
+
+# ---------------------------------------------------------------------------
+# Older folders of the same title
+# ---------------------------------------------------------------------------
+SERIES_IDS = {
+    **SERIES,
+    "original_title": "Disenchantment",
+    "release_year": 2018,
+    "imdb_id": "tt5363918",
+    "alternative_titles": ["Disenchantment: Part 1"],
+}
+TITLES = {(1, 2): {"name": "For Whom the Bell Trolls", "air_date": "2018-08-17"}}
+
+
+@pytest.fixture
+def downloads_root(configured, monkeypatch, tmp_path_factory):
+    root = tmp_path_factory.mktemp("downloads")
+    monkeypatch.setenv("H0MELAB_DOWNLOAD_PATH", str(root))
+    monkeypatch.setattr(fliks, "files_held", lambda *a: set())
+    bind(SERIES_IDS, "Disenchantment")
+    return root
+
+
+def adopt(configured, seasons=(1,)):
+    return seerr_files.adopt_existing(
+        configured, SERIES_IDS, list(seasons), fliks_payload(), episodes=TITLES
+    )
+
+
+def test_older_folder_files_move_into_the_fliks_folder(configured, downloads_root):
+    old = downloads_root / "Disenchantment (2018)" / "Season 01"
+    video(old / "Disenchantment (2018) - S01E01.mkv")
+    video(old / "Disenchantment (2018) - S01E02.mkv")
+    (old / "Disenchantment (2018) - S01E02.de.srt").write_text("1")
+    video(downloads_root / "Disenchantment (2018)" / "Season 02" / "x S02E01.mkv")
+
+    assert adopt(configured) == 2
+
+    season = configured / "Disenchantment" / "Season 01"
+    assert sorted(p.name for p in season.iterdir()) == [
+        "Disenchantment S01E01.mkv",
+        "Disenchantment S01E02.de.srt",
+        "Disenchantment S01E02.mkv",
+    ]
+    assert seerr_files.existing(entry(SERIES_IDS, 1, 2)) == season / (
+        "Disenchantment S01E02.mkv"
+    )
+    # The unrequested season stays where it was; the emptied season folder goes.
+    assert not old.exists()
+    assert (downloads_root / "Disenchantment (2018)" / "Season 02").is_dir()
+
+
+def test_moved_files_get_fliks_names(configured, downloads_root, monkeypatch):
+    naming_on(monkeypatch)
+    video(
+        downloads_root / "german-dub" / "Disenchantment" / "Season 01" / "a S01E02.mkv"
+    )
+    assert adopt(configured) == 1
+    assert (
+        configured
+        / "Disenchantment"
+        / "Season 01"
+        / "Disenchantment - S01E02 - For Whom the Bell Trolls.mkv"
+    ).is_file()
+
+
+def test_folders_with_ids_must_carry_this_titles_id(configured, downloads_root):
+    video(downloads_root / "Whatever [imdbid-tt5363918]" / "S1" / "x S01E01.mkv")
+    video(downloads_root / "Disenchantment [imdbid-tt0000001]" / "S1" / "x S01E02.mkv")
+    video(downloads_root / "Disenchantment [tmdbid-99]" / "S1" / "x S01E03.mkv")
+    assert adopt(configured) == 1
+    assert seerr_files.existing(entry(SERIES_IDS, 1, 1))
+    assert not seerr_files.existing(entry(SERIES_IDS, 1, 2))
+    assert not seerr_files.existing(entry(SERIES_IDS, 1, 3))
+
+
+def test_other_titles_and_years_are_left_alone(configured, downloads_root):
+    video(downloads_root / "Disenchantment (1999)" / "S1" / "x S01E01.mkv")
+    video(downloads_root / "Disenchanted" / "S1" / "x S01E02.mkv")
+    # An alternative title counts only together with a matching year.
+    video(downloads_root / "Disenchantment Part 1" / "S1" / "x S01E03.mkv")
+    video(downloads_root / "Disenchantment Part 1 (2018)" / "S1" / "x S01E04.mkv")
+    assert adopt(configured) == 1
+    assert [
+        number
+        for number in range(1, 5)
+        if seerr_files.existing(entry(SERIES_IDS, 1, number))
+    ] == [4]
+
+
+def test_a_folder_bound_to_another_title_is_left_alone(configured, downloads_root):
+    with db.session() as conn:
+        conn.execute(
+            "INSERT INTO seerr_media(media_type,tmdb_id,imdb_id,folder) "
+            "VALUES ('tv', 1, NULL, 'Disenchantment (2018)')"
+        )
+    video(downloads_root / "Disenchantment (2018)" / "Season 01" / "x S01E01.mkv")
+    assert adopt(configured) == 0
+
+
+def test_a_present_episode_is_not_replaced(configured, downloads_root):
+    video(configured / "Disenchantment" / "Season 01" / "Mine S01E01.mkv")
+    old = video(downloads_root / "Disenchantment (2018)" / "Season 01" / "x S01E01.mkv")
+    assert adopt(configured) == 1  # the one already in Fliks' folder
+    assert old.is_file()

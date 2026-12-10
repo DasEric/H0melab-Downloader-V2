@@ -1,7 +1,9 @@
 """TMDB-bound output layout and identity receipts; existing files never overwritten."""
 
+import glob
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 
@@ -19,6 +21,11 @@ EPISODE_NAME = re.compile(
 )
 MAX_FOLDER_DEPTH = 3
 MAX_FOLDER_FILES = 5000
+MAX_ROOT_ENTRIES = 20000
+SIDECAR_SUFFIXES = {".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".nfo"}
+# `Title (2019) [imdbid-tt123]` as the downloader and other tools name folders.
+FOLDER_TAG = re.compile(r"\s*\[(imdbid|tmdbid|tvdbid)-([^\]]*)\]", re.IGNORECASE)
+FOLDER_YEAR = re.compile(r"\s*\((\d{4})\)\s*$")
 
 
 def folder(identity):
@@ -103,14 +110,20 @@ def _videos(root, directory):
     return found
 
 
-def adopt_existing(root, identity, seasons, payload):
+def adopt_existing(root, identity, seasons, payload, episodes=None):
     """Count what a Fliks title already has as done, so only what is missing loads.
 
-    Two sources, both bound to this one title by Fliks: files in Fliks' folder
-    for it, recognised by their `S01E05` the way Fliks reads them, whatever
-    their full name; and the episodes Fliks itself reports as held, wherever
-    their files live. Other requests keep the strict rule: an unknown file at
-    the target stops for a review. Returns how many files were adopted.
+    Three sources, all bound to this one title:
+    - files in Fliks' folder for it, recognised by their `S01E05` the way Fliks
+      reads them, whatever their full name;
+    - the episodes Fliks itself reports as held, wherever their files live;
+    - files in an older folder of the same title (an earlier download with the
+      downloader's own layout, a language folder, another download root). Fliks
+      only sees its own folder, so these are moved into it under the name the
+      downloader gives a new file there.
+    Other requests keep the strict rule: an unknown file at the target stops for
+    a review. `episodes` maps (season, episode) to TMDB's episode (name,
+    air_date) for the file names. Returns how many files were adopted.
     """
     media_id = payload.get("fliks_media_id")
     if payload.get("source") != "fliks" or not media_id:
@@ -120,7 +133,166 @@ def adopt_existing(root, identity, seasons, payload):
     if name:
         adopted = _adopt_folder(root, Path(root) / name, identity, seasons)
     _remember_fliks_files(identity, media_id)
+    if name and identity["media_type"] == "tv":
+        adopted += _move_from_older_folders(
+            root, Path(root) / name, identity, seasons, episodes or {}
+        )
     return adopted
+
+
+def _folder_matches(name, identity):
+    """True when a folder name names this title; ids win over the title text."""
+    from .seerr_matching import _aliases, _text
+
+    tags = {kind.lower(): value.strip() for kind, value in FOLDER_TAG.findall(name)}
+    if "tmdbid" in tags:
+        return tags["tmdbid"] == str(identity["tmdb_id"])
+    if "imdbid" in tags:
+        return bool(identity.get("imdb_id")) and tags["imdbid"] == identity["imdb_id"]
+    if tags:
+        return False  # an id we cannot check
+    rest = FOLDER_TAG.sub("", name).strip()
+    year = FOLDER_YEAR.search(rest)
+    if year:
+        wanted = identity.get("release_year")
+        if not isinstance(wanted, int) or abs(int(year.group(1)) - wanted) > 1:
+            return False
+        rest = rest[: year.start()]
+        titles = _aliases(identity)
+    else:
+        # Without a year only the main titles count, not every alternative one.
+        titles = {
+            _text(identity.get(field)) for field in ("title", "original_title")
+        } - {""}
+    return bool(_text(rest)) and _text(rest) in titles
+
+
+def _older_folders(target_root, own, identity):
+    """Folders of this title outside Fliks' one, in every place downloads went."""
+    from . import paths
+
+    bases = []
+    for root in [Path(target_root)] + [
+        Path(root) for _name, _id, root in paths.download_roots()
+    ]:
+        bases.append(root)
+        bases.extend(root / folder for folder in paths.ALL_LANG_FOLDERS)
+    with db.session() as conn:
+        seerr.schema(conn)
+        others = {
+            row[0]
+            for row in conn.execute(
+                "SELECT folder FROM seerr_media WHERE media_type=? AND tmdb_id!=?",
+                (identity["media_type"], identity["tmdb_id"]),
+            )
+        }
+    found, seen = [], set()
+    own_key = os.path.normcase(str(Path(own).absolute()))
+    for base in bases:
+        key = os.path.normcase(str(base.absolute()))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            entries = sorted(base.iterdir())[:MAX_ROOT_ENTRIES]
+        except OSError:
+            continue
+        for folder in entries:
+            folder_key = os.path.normcase(str(folder.absolute()))
+            if (
+                folder_key == own_key
+                or folder_key in seen
+                or folder.name in others  # bound to another title
+                or folder.is_symlink()
+                or not folder.is_dir()
+                or not _folder_matches(folder.name, identity)
+            ):
+                continue
+            seen.add(folder_key)
+            found.append((base, folder))
+    return found
+
+
+def _move_from_older_folders(target_root, own, identity, seasons, episodes):
+    moved = 0
+    for base, folder in _older_folders(target_root, own, identity):
+        for path in _videos(base, folder):
+            match = EPISODE_NAME.search(path.name)
+            if not match:
+                continue
+            season, number = int(match.group(1)), int(match.group(2))
+            if season not in seasons or number < 1:
+                continue
+            tmdb_episode = episodes.get((season, number)) or {}
+            entry = {
+                "_seerr_identity": identity,
+                "season": season,
+                "episode": number,
+                "episode_title": tmdb_episode.get("name") or "",
+                "air_date": tmdb_episode.get("air_date") or "",
+            }
+            if existing(entry):
+                continue
+            if _move_in(entry, path):
+                moved += 1
+        _drop_empty(folder)
+    return moved
+
+
+def _move_in(entry, source):
+    """Move an older file of this episode into Fliks' folder; never over a file."""
+    extension = source.suffix.lstrip(".").lower()
+    try:
+        _root, target = output(entry, extension)
+        with media_files.file_operation(target):
+            if target.exists():
+                return False
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(source), str(target))
+            record(entry, target)
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not move %s into the Fliks folder: %s", source, exc)
+        return False
+    for sidecar in sorted(source.parent.glob(glob.escape(source.stem) + ".*")):
+        if sidecar.suffix.lower() not in SIDECAR_SUFFIXES or not sidecar.is_file():
+            continue
+        destination = target.with_name(target.stem + sidecar.name[len(source.stem) :])
+        if destination.exists():
+            continue
+        try:
+            shutil.move(str(sidecar), str(destination))
+        except OSError:
+            continue
+    _forget_output(source, target)
+    logger.info("Moved into the Fliks folder: %s -> %s", source, target)
+    return True
+
+
+def _forget_output(source, target):
+    """The downloader's own registry follows the file to its new place."""
+    with db.session() as conn:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='video_outputs'"
+        ).fetchone():
+            return
+        conn.execute(
+            "UPDATE OR IGNORE video_outputs SET path=? WHERE path=?",
+            (
+                os.path.normcase(str(Path(target).absolute())),
+                os.path.normcase(str(Path(source).absolute())),
+            ),
+        )
+
+
+def _drop_empty(folder):
+    """Remove folders the moves left empty, the title's old folder last."""
+    for current, _folders, _files in sorted(
+        os.walk(folder, followlinks=False), key=lambda row: -len(row[0])
+    ):
+        try:
+            os.rmdir(current)
+        except OSError:
+            continue  # not empty, or not ours to remove
 
 
 def _adopt_folder(root, directory, identity, seasons):
