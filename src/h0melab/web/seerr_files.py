@@ -1,11 +1,24 @@
 """TMDB-bound output layout and identity receipts; existing files never overwritten."""
 
+import os
+import re
 import time
 from pathlib import Path
 
+from ..logger import get_logger
 from . import db, media_files, media_targets, seerr
 from .seerr_matching import IdentityReviewRequired
 from .video_library import safe_component
+
+logger = get_logger(__name__)
+
+VIDEO_SUFFIXES = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".ts", ".webm"}
+# `S01E05` as Fliks reads it from a file name; a range keeps only its first episode.
+EPISODE_NAME = re.compile(
+    r"(?<![a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})(?![0-9])", re.IGNORECASE
+)
+MAX_FOLDER_DEPTH = 3
+MAX_FOLDER_FILES = 5000
 
 
 def folder(identity):
@@ -52,6 +65,125 @@ def own_folder(identity):
     return bool(row and row[0])
 
 
+def bound_folder(identity):
+    """The folder bound to this title, or None; never binds one."""
+    with db.session() as conn:
+        seerr.schema(conn)
+        row = conn.execute(
+            "SELECT folder FROM seerr_media WHERE media_type=? AND tmdb_id=?",
+            (identity["media_type"], identity["tmdb_id"]),
+        ).fetchone()
+    return row[0] if row else None
+
+
+def _videos(root, directory):
+    """Video files below the title's folder, without links, at most three levels deep."""
+    root, directory = Path(root), Path(directory)
+    try:
+        media_files.checked_path(root, directory / "probe")
+    except ValueError:
+        return []
+    if not directory.is_dir():
+        return []
+    found = []
+    for current, folders, files in os.walk(directory, followlinks=False):
+        depth = len(Path(current).relative_to(directory).parts)
+        folders[:] = sorted(folders) if depth < MAX_FOLDER_DEPTH else []
+        for name in sorted(files):
+            if Path(name).suffix.lower() not in VIDEO_SUFFIXES:
+                continue
+            try:
+                path = media_files.checked_path(root, Path(current) / name)
+                if path.stat().st_size > 0:
+                    found.append(path)
+            except (OSError, ValueError):
+                continue
+            if len(found) >= MAX_FOLDER_FILES:
+                return found
+    return found
+
+
+def adopt_existing(root, identity, seasons, payload):
+    """Count what a Fliks title already has as done, so only what is missing loads.
+
+    Two sources, both bound to this one title by Fliks: files in Fliks' folder
+    for it, recognised by their `S01E05` the way Fliks reads them, whatever
+    their full name; and the episodes Fliks itself reports as held, wherever
+    their files live. Other requests keep the strict rule: an unknown file at
+    the target stops for a review. Returns how many files were adopted.
+    """
+    media_id = payload.get("fliks_media_id")
+    if payload.get("source") != "fliks" or not media_id:
+        return 0
+    adopted = 0
+    name = bound_folder(identity)
+    if name:
+        adopted = _adopt_folder(root, Path(root) / name, identity, seasons)
+    _remember_fliks_files(identity, media_id)
+    return adopted
+
+
+def _adopt_folder(root, directory, identity, seasons):
+    movie = identity["media_type"] == "movie"
+    if movie and not own_folder(identity):
+        return 0  # a movie without a folder of its own is one exact file name
+    files = _videos(root, directory)
+    if movie:
+        entry = {"_seerr_identity": identity, "season": 0, "episode": 0}
+        if not files or existing(entry):
+            return 0
+        return int(_adopt(entry, max(files, key=lambda path: path.stat().st_size)))
+    adopted = 0
+    for path in files:
+        match = EPISODE_NAME.search(path.name)
+        if not match:
+            continue
+        season, number = int(match.group(1)), int(match.group(2))
+        if season not in seasons or number < 1:
+            continue
+        entry = {"_seerr_identity": identity, "season": season, "episode": number}
+        if not existing(entry) and _adopt(entry, path):
+            adopted += 1
+    return adopted
+
+
+def _adopt(entry, path):
+    try:
+        record(entry, path)
+    except (OSError, ValueError):
+        return False
+    logger.info(
+        "Already present, not downloaded again: S%02dE%02d %s",
+        entry["season"],
+        entry["episode"],
+        path.name,
+    )
+    return True
+
+
+def _remember_fliks_files(identity, media_id):
+    from . import fliks
+
+    try:
+        held = fliks.files_held(media_id, identity["media_type"])
+    except fliks.FliksError as exc:
+        # Without an answer the last known list stands; the folder check still ran.
+        logger.warning("Fliks file list of media #%s unknown: %s", media_id, exc)
+        return
+    kind, tmdb_id = identity["media_type"], identity["tmdb_id"]
+    with db.session() as conn:
+        seerr.schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "DELETE FROM seerr_fliks_files WHERE media_type=? AND tmdb_id=?",
+            (kind, tmdb_id),
+        )
+        conn.executemany(
+            "INSERT OR IGNORE INTO seerr_fliks_files VALUES (?,?,?,?)",
+            [(kind, tmdb_id, season, episode) for season, episode in sorted(held)],
+        )
+
+
 def output(entry, extension):
     identity = entry["_seerr_identity"]
     if not isinstance(extension, str) or not extension.isalnum() or len(extension) > 8:
@@ -63,7 +195,10 @@ def output(entry, extension):
         raise ValueError("Media destinations are not configured")
     root = target[1]
     name = folder(identity)
-    if identity["media_type"] == "movie":
+    fliks_name = _fliks_name(entry, name)
+    if fliks_name is not None:
+        path = root / name / f"{fliks_name}.{extension}"
+    elif identity["media_type"] == "movie":
         path = root / (name + "." + extension)
         if own_folder(identity):
             path = root / name / (name + "." + extension)
@@ -75,6 +210,46 @@ def output(entry, extension):
             / f"{name} S{entry['season']:02d}E{entry['episode']:02d}.{extension}"
         )
     return root, media_files.checked_path(root, path)
+
+
+def _fliks_name(entry, name):
+    """`Season 01/<file>` (series) or `<file>` (movie) in Fliks' naming, else None.
+
+    Only for a title bound to Fliks' folder and with the option on; a name the
+    formats leave empty falls back to the downloader's own layout.
+    """
+    from . import fliks, fliks_naming
+
+    identity = entry["_seerr_identity"]
+    if not (fliks.naming_enabled() and own_folder(identity)):
+        return None
+    formats = fliks.naming_formats()
+    if identity["media_type"] == "movie":
+        file_name = fliks_naming.movie_file(
+            formats["naming_movie_format"],
+            identity["title"],
+            identity.get("original_title") or "",
+            identity.get("release_year"),
+            identity.get("tmdb_id"),
+        )
+        parts = [file_name]
+    else:
+        file_name = fliks_naming.series_file(
+            formats["naming_series_format"],
+            identity["title"],
+            entry["season"],
+            entry["episode"],
+            entry.get("episode_title") or "",
+            entry.get("air_date") or "",
+        )
+        season = fliks_naming.season_folder(
+            formats["naming_season_folder_format"], entry["season"]
+        )
+        parts = [season, file_name] if season else [file_name]
+    parts = [safe_component(part, "", max_length=180) for part in parts]
+    if not all(parts):
+        return None
+    return "/".join(parts)
 
 
 def key(entry):
@@ -107,7 +282,14 @@ def existing(entry):
                 return path
         except (OSError, ValueError):
             continue
-    return None
+    with db.session() as conn:
+        held = conn.execute(
+            "SELECT 1 FROM seerr_fliks_files WHERE media_type=? AND tmdb_id=? "
+            "AND season=? AND episode=?",
+            key(entry),
+        ).fetchone()
+    # Fliks holds this one already, wherever its file lives: never load it again.
+    return True if held else None
 
 
 def record(entry, path):

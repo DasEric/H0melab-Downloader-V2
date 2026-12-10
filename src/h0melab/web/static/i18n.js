@@ -426,6 +426,9 @@
       "settings.movie_folder": "Filme in eigenen Ordner legen",
       "settings.movie_folder_hint":
         'Ist die Option aus, landet ein Film direkt im Downloadpfad statt in einem "Titel (Jahr)"-Ordner.',
+      "settings.fliks_naming": "Dateien für Fliks benennen",
+      "settings.fliks_naming_hint":
+        "Downloads, die Fliks anfordert, bekommen die Datei- und Staffelordnernamen aus Fliks (Einstellungen → Benennung), damit Fliks sie sofort zuordnet. Dafür braucht der Fliks-API-Schlüssel die Berechtigung settings.access; ohne sie nimmt der Downloader die Standardnamen von Fliks.",
       "settings.appearance": "Aussehen",
       "settings.custom_css_hint":
         "Eigenes CSS für alle Nutzer dieser Instanz. Schreib eigene Regeln oder hol dir ein Theme mit einer einzigen Import-Zeile. Die Anmeldeseite wird nie mitgestaltet.",

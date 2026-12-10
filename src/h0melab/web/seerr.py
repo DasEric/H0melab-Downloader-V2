@@ -224,6 +224,11 @@ def schema(conn):
         media_type TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER NOT NULL,
         episode INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,
         mtime_ns INTEGER NOT NULL, PRIMARY KEY(media_type,tmdb_id,season,episode,path))""")
+    # Episodes (movie: 0/0) Fliks already holds a file for, wherever that file
+    # lives; refreshed on each Fliks request of the title and never downloaded.
+    conn.execute("""CREATE TABLE IF NOT EXISTS seerr_fliks_files (
+        media_type TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER NOT NULL,
+        episode INTEGER NOT NULL, PRIMARY KEY(media_type,tmdb_id,season,episode))""")
     conn.execute("""CREATE TABLE IF NOT EXISTS seerr_events (
         request_id INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(request_id,event))""")
 

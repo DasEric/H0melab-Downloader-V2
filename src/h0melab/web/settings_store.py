@@ -510,6 +510,7 @@ def read_settings():
         "autosync_schedule": autosync_schedule_description(),
         "path_preview": preview_paths(),
         "movie_folder": _flag("H0MELAB_MOVIE_FOLDER", "1"),
+        "fliks_naming": fliks.naming_enabled(),
         "ui_language": ui_language(),
         "output_format": output_format(),
         "hls_concurrency": hls_concurrency(),
@@ -553,6 +554,7 @@ _BOOL_SETTINGS = {
     "enable_autosync": "H0MELAB_ENABLE_AUTOSYNC",
     "autosync_new_only": "H0MELAB_AUTOSYNC_NEW_ONLY",
     "movie_folder": "H0MELAB_MOVIE_FOLDER",
+    "fliks_naming": "H0MELAB_FLIKS_NAMING",
     **{f"enable_{site}": site_env_key(site) for site in SITE_KEYS},
 }
 

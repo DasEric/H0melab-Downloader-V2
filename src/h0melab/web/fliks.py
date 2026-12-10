@@ -37,6 +37,8 @@ INTERVAL = "H0MELAB_FLIKS_INTERVAL"
 # With the H0melab plugin installed in Fliks, Fliks asks for downloads itself
 # (`fliks_plugin.py`) and the request poller below stands down.
 PLUGIN = "H0MELAB_FLIKS_PLUGIN"
+# Name Fliks' files the way Fliks' own naming settings would (Settings → Naming).
+NAMING = "H0MELAB_FLIKS_NAMING"
 
 ID_OFFSET = 1_000_000_000
 MAX_FLIKS_ID = 2147483647 - ID_OFFSET
@@ -78,6 +80,10 @@ def enabled():
 
 def plugin_mode():
     return os.environ.get(PLUGIN, "0") == "1"
+
+
+def naming_enabled():
+    return os.environ.get(NAMING, "0") == "1"
 
 
 def base_url():
@@ -233,6 +239,71 @@ def media_details(media_id):
     if not isinstance(data, dict):
         raise FliksError("Fliks answered with an unexpected media")
     return data
+
+
+# Fliks' defaults (`naming.rs`), used for a format it does not store or will not tell.
+NAMING_DEFAULTS = {
+    "naming_series_format": "{Series Title} - S{season:00}E{episode:00} - {Episode Title} {Quality Full}",
+    "naming_season_folder_format": "Season {season:00}",
+    "naming_movie_format": "{Movie Title} ({Release Year}) {Quality Full}",
+}
+NAMING_CACHE_SECONDS = 600
+_naming_cache = {"time": 0.0, "formats": None}
+_naming_lock = threading.Lock()
+
+
+def naming_formats():
+    """Fliks' file and season folder formats (`GET /api/settings/{key}`, settings.access).
+
+    Read at most every ten minutes. Without the scope, or with Fliks away, the
+    defaults stand in, so a download never waits on this.
+    """
+    with _naming_lock:
+        cached = _naming_cache["formats"]
+        if cached and time.time() - _naming_cache["time"] < NAMING_CACHE_SECONDS:
+            return dict(cached)
+    formats = dict(NAMING_DEFAULTS)
+    try:
+        for key in NAMING_DEFAULTS:
+            response = _send("GET", f"/api/settings/{key}", "settings.access")
+            if response.status_code != 200:
+                raise FliksError(f"Fliks answered HTTP {response.status_code}")
+            data = response.json()
+            value = data.get("value") if isinstance(data, dict) else None
+            if isinstance(value, str) and value.strip() and len(value) <= 500:
+                formats[key] = value
+    except (FliksError, ValueError) as exc:
+        logger.warning("Fliks naming formats unavailable, using its defaults: %s", exc)
+        # Ask again in a minute rather than keep the defaults for the full ten.
+        with _naming_lock:
+            _naming_cache.update(
+                time=time.time() - NAMING_CACHE_SECONDS + 60,
+                formats=dict(NAMING_DEFAULTS),
+            )
+        return dict(NAMING_DEFAULTS)
+    with _naming_lock:
+        _naming_cache.update(time=time.time(), formats=formats)
+    return dict(formats)
+
+
+def files_held(media_id, media_type):
+    """What Fliks already holds a file for: {(season, episode)}, a movie as {(0, 0)}."""
+    details = media_details(media_id)
+    if media_type == "movie":
+        files = details.get("files") or []
+        return {(0, 0)} if any(isinstance(f, dict) for f in files) else set()
+    held = set()
+    for row in details.get("seasons") or []:
+        if not isinstance(row, dict) or type(row.get("seasonNumber")) is not int:
+            continue
+        for episode in row.get("episodes") or []:
+            if (
+                isinstance(episode, dict)
+                and episode.get("hasFile") is True
+                and type(episode.get("episodeNumber")) is int
+            ):
+                held.add((row["seasonNumber"], episode["episodeNumber"]))
+    return held
 
 
 def library_tmdb_ids(kind):

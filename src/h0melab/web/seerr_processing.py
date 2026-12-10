@@ -265,6 +265,9 @@ def _map_episodes(identity, canonical_seasons, rows, mappings, language=None):
                     "episode": episode["episode_number"],
                     "source_season": row["season_number"],
                     "source_episode": row["episode_number"],
+                    # For a file name in Fliks' naming ({Episode Title}, {Air Date}).
+                    "episode_title": episode.get("name") or "",
+                    "air_date": episode.get("air_date") or "",
                 }
             )
     return entries, pending, used
@@ -404,6 +407,9 @@ def prepare(item):
 
         seerr_inventory.discover(root, identity, payload["seasons"])
         from . import seerr_files
+
+        # Files already in the title's folder, or already held by Fliks, are done.
+        seerr_files.adopt_existing(root, identity, payload["seasons"], payload)
 
         canonical_seasons = {}
         if identity["media_type"] == "tv":
