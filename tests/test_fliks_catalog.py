@@ -49,6 +49,7 @@ def clean_caches():
         fliks_catalog._match_cache,
         fliks_catalog._pools,
         fliks_catalog._pool_building,
+        fliks_catalog._seen,
     ):
         cache.clear()
     yield
@@ -185,7 +186,7 @@ def test_failed_site_is_not_cached(setup, monkeypatch):
 
 
 def test_slow_site_does_not_hold_the_search(setup, monkeypatch):
-    monkeypatch.setattr(fliks_catalog, "SITE_BUDGET", 0.2)
+    monkeypatch.setattr(fliks_catalog, "SITE_SHARE", 0.2)
 
     def search(site, keyword):
         if site == "megakino":
@@ -394,6 +395,102 @@ def test_the_same_work_shows_once(setup, monkeypatch):
     )
     _, body, _ = fliks_catalog.relay("/search/movie", {"query": "interstellar"})
     assert [i["id"] for i in body["results"]] == [157336]
+
+
+# ---------------------------------------------------------------------------
+# Within Fliks' 3 s cut
+# ---------------------------------------------------------------------------
+def test_search_answers_within_the_deadline(setup, monkeypatch):
+    monkeypatch.setattr(fliks_catalog, "SITE_SHARE", 0.2)
+    monkeypatch.setattr(fliks_catalog, "SEARCH_DEADLINE", 0.4)
+
+    def search(site, keyword):
+        if site == "filmpalast":
+            return [{"title": "Interstellar"}]
+        time.sleep(1.5)
+        return [{"title": "Fluch der Karibik", "year": 2003}]
+
+    def raw(path, params):
+        if params.get("query") == "Fluch der Karibik":
+            time.sleep(1.5)
+        return 200, {"results": [INTERSTELLAR]}, None
+
+    monkeypatch.setattr(sitesearch, "search", search)
+    monkeypatch.setattr(tmdb, "raw", raw)
+    started = time.time()
+    _, body, _ = fliks_catalog.relay("/search/movie", {"query": "space"})
+    assert time.time() - started < 0.7
+    assert [i["id"] for i in body["results"]] == [157336]
+
+
+def test_a_slow_tmdb_does_not_pass_the_deadline(setup, monkeypatch):
+    monkeypatch.setattr(fliks_catalog, "SEARCH_DEADLINE", 0.3)
+    sites(monkeypatch, {"megakino": [{"title": "Interstellar"}]})
+
+    def raw(path, params):
+        time.sleep(1)
+        return 200, {"results": [INTERSTELLAR]}, None
+
+    monkeypatch.setattr(tmdb, "raw", raw)
+    started = time.time()
+    with pytest.raises(fliks_catalog.Incomplete):
+        fliks_catalog.relay("/search/movie", {"query": "interstellar"})
+    assert time.time() - started < 0.6
+
+
+def test_nothing_yet_from_a_slow_site_is_not_an_empty_answer(setup, monkeypatch):
+    monkeypatch.setattr(fliks_catalog, "SITE_SHARE", 0.1)
+    monkeypatch.setattr(fliks_catalog, "SEARCH_DEADLINE", 0.2)
+
+    def search(site, keyword):
+        time.sleep(0.5 if site == "megakino" else 0)
+        return [{"title": "Interstellar"}] if site == "megakino" else []
+
+    monkeypatch.setattr(sitesearch, "search", search)
+    with pytest.raises(fliks_catalog.Incomplete):
+        fliks_catalog.relay("/search/movie", {"query": "interstellar"})
+    time.sleep(0.6)
+    _, body, _ = fliks_catalog.relay("/search/movie", {"query": "interstellar"})
+    assert [i["id"] for i in body["results"]] == [157336]
+
+
+def test_nothing_found_by_every_site_is_an_empty_answer(setup, monkeypatch):
+    sites(monkeypatch, {})
+    _, body, _ = fliks_catalog.relay("/search/movie", {"query": "interstellar"})
+    assert body["results"] == []
+
+
+def test_hits_of_earlier_searches_count(setup, monkeypatch):
+    sites(monkeypatch, {"sto": [{"title": "Dark", "media_type": "series"}]})
+    fliks_catalog.relay("/search/tv", {"query": "da"})
+    sites(monkeypatch, {})
+    _, body, _ = fliks_catalog.relay("/search/tv", {"query": "dark"})
+    assert [i["id"] for i in body["results"]] == [70523]
+
+
+def test_showcase_titles_are_searchable(setup, showcases, monkeypatch):
+    fliks_catalog.relay("/trending/tv/week", {"language": "de-DE"})
+    sites(monkeypatch, {})
+    _, body, _ = fliks_catalog.relay("/search/tv", {"query": "dark"})
+    assert [i["id"] for i in body["results"]] == [70523]
+
+
+def test_remembered_hits_are_capped(monkeypatch):
+    monkeypatch.setattr(fliks_catalog, "SEEN_LIMIT", 2)
+    fliks_catalog.remember(
+        "sto", [{"title": "A", "url": "a"}, {"title": "B", "url": "b"}]
+    )
+    fliks_catalog.remember("sto", [{"title": "C", "url": "c"}])
+    assert [k[1] for k in fliks_catalog._seen] == ["b", "c"]
+
+
+def test_incomplete_search_is_503_over_http(client, setup, monkeypatch):
+    def broken(path, params):
+        raise fliks_catalog.Incomplete("still answering")
+
+    monkeypatch.setattr(fliks_catalog, "relay", broken)
+    response = client.get(f"{URL}?path=/search/tv&query=dark")
+    assert response.status_code == 503
 
 
 # ---------------------------------------------------------------------------

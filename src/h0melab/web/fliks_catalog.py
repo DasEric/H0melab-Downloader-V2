@@ -49,13 +49,18 @@ PASS_THROUGH = re.compile(
 )
 MAX_PARAMS = 20
 PAGE_SIZE = 20
-# A Fliks search waits 20 s for the plugin. The sites answer in 0.1-2.5 s; a
-# site that answers later still fills the cache for the next search.
-SITE_BUDGET = 8
+# Fliks gives a provider 3 s per search and then leaves it out (metadata rule 10,
+# PROVIDER_CUT), the plugin call included. The answer is due after SEARCH_DEADLINE;
+# the sites get SITE_SHARE of it, the TMDB lookups of their hits the rest. A site
+# or lookup that answers later still fills the caches for the next search.
+SEARCH_DEADLINE = 2.4
+SITE_SHARE = 1.7
 SITE_CACHE_SECONDS = 2 * 3600
 # Site hits no TMDB hit matched by title, looked up on TMDB by their own title.
 REVERSE_LIMIT = 12
-REVERSE_BUDGET = 5
+# Every site hit seen (searches, showcases) is remembered and searched locally, so
+# a title a slow site found once shows at once.
+SEEN_LIMIT = 20000
 LIBRARY_CACHE_SECONDS = 2 * 60
 POOL_SECONDS = 6 * 3600
 MATCH_CACHE_SECONDS = 24 * 3600
@@ -69,10 +74,19 @@ _library_cache = {}
 _match_cache = {}
 _pools = {}
 _pool_building = set()
+_seen = {}
 
 
 class RelayError(ValueError):
     """A path or query the relay does not serve; the message is safe to show."""
+
+
+class Incomplete(RuntimeError):
+    """A search found nothing before its deadline while sites were still answering.
+
+    Answered as 503: Fliks keeps an empty answer 10 minutes but not an error, so
+    the same search asked again finds what the late sites sent meanwhile.
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -275,13 +289,17 @@ def resolve(kind, hit, language):
 
 def relevant(hit, query, kind):
     """True when a site hit's title holds every word of the search (the last one as a prefix)."""
+    return _relevant_titles(hit, _site_titles(hit), query, kind)
+
+
+def _relevant_titles(hit, titles, query, kind):
     wanted = "movie" if kind == "movie" else "series"
     if hit.get("media_type") in ("movie", "series") and hit["media_type"] != wanted:
         return False
     words = norm(query).split()
     if not words:
         return False
-    for title in _site_titles(hit):
+    for title in titles:
         have = title.split()
         if all(w in have for w in words[:-1]) and any(
             h.startswith(words[-1]) for h in have
@@ -302,19 +320,44 @@ def _sites(kind):
     ]
 
 
+def remember(site, hits):
+    """Keep site hits for the local search (`remembered`); the oldest go past SEEN_LIMIT."""
+    with _lock:
+        for hit in hits:
+            if not isinstance(hit, dict):
+                continue
+            key = (site, hit.get("url") or norm(hit.get("title")))
+            _seen.pop(key, None)
+            _seen[key] = (hit, _site_titles(hit))
+        while len(_seen) > SEEN_LIMIT:
+            _seen.pop(next(iter(_seen)))
+
+
+def remembered(kind, query):
+    """Remembered site hits whose title holds the search words."""
+    with _lock:
+        entries = list(_seen.values())
+    return [
+        hit for hit, titles in entries if _relevant_titles(hit, titles, query, kind)
+    ]
+
+
 def _site_search(site, query):
     from . import sitesearch
 
     hits = sitesearch.search(site, query)
     if getattr(hits, "error", None):
         return None
+    hits = [{**h, "source": h.get("source") or site} for h in hits]
     with _lock:
-        _site_cache[(site, norm(query))] = (time.time(), list(hits))
-    return list(hits)
+        _site_cache[(site, norm(query))] = (time.time(), hits)
+    remember(site, hits)
+    return hits
 
 
-def site_hits(kind, query):
-    """Every hit the enabled sites of `kind` give for `query`, within the time budget."""
+def site_hits(kind, query, until):
+    """(hits, complete): what the enabled sites of `kind` give for `query` by `until`
+    (time.monotonic), and whether every site answered."""
     found, pending = [], []
     now = time.time()
     for site in _sites(kind):
@@ -324,14 +367,17 @@ def site_hits(kind, query):
             found.extend(cached[1])
         else:
             pending.append(_executor.submit(_site_search, site, query))
-    if pending:
-        done, _late = concurrent.futures.wait(pending, timeout=SITE_BUDGET)
-        for future in done:
-            try:
-                found.extend(future.result() or [])
-            except Exception:
-                logger.warning("A site search for Fliks failed", exc_info=True)
-    return found
+    if not pending:
+        return found, True
+    done, late = concurrent.futures.wait(
+        pending, timeout=max(0.0, until - time.monotonic())
+    )
+    for future in done:
+        try:
+            found.extend(future.result() or [])
+        except Exception:
+            logger.warning("A site search for Fliks failed", exc_info=True)
+    return found, not late
 
 
 def library_ids(kind):
@@ -352,10 +398,12 @@ def library_ids(kind):
     return ids
 
 
-def _resolve_all(kind, hits, language):
-    """`resolve` of several hits at once, within REVERSE_BUDGET; late ones still fill the cache."""
+def _resolve_all(kind, hits, language, until):
+    """(items, complete): `resolve` of several hits at once by `until`; late ones still fill the cache."""
     futures = [_executor.submit(resolve, kind, h, language) for h in hits]
-    done, _late = concurrent.futures.wait(futures, timeout=REVERSE_BUDGET)
+    done, late = concurrent.futures.wait(
+        futures, timeout=max(0.0, until - time.monotonic())
+    )
     found = []
     for future in futures:
         if future not in done:
@@ -367,24 +415,54 @@ def _resolve_all(kind, hits, language):
             continue
         if item:
             found.append(item)
-    return found
+    return found, not late
+
+
+def _unique(hits):
+    out, keys = [], set()
+    for hit in hits:
+        key = (hit.get("source"), hit.get("url") or norm(hit.get("title")))
+        if key not in keys:
+            keys.add(key)
+            out.append(hit)
+    return out
 
 
 def _search(kind, path, params):
-    """TMDB's hits a site also has, then the site hits TMDB's search missed.
+    """TMDB's hits a site has, then the site hits TMDB's search missed, by SEARCH_DEADLINE.
 
-    TMDB and the sites are asked at the same time. A site hit no TMDB hit
-    matches by title is looked up on TMDB itself (by its own title) and
-    compared by TMDB id, so a title a site writes differently still shows.
+    TMDB, the sites and the Fliks library are asked at the same time; hits the
+    sites gave earlier searches count too. A site hit no TMDB hit matches by
+    title is looked up on TMDB itself (by its own title) and compared by TMDB
+    id, so a title a site writes differently still shows.
     """
+    start = time.monotonic()
+    deadline = start + SEARCH_DEADLINE
     query = params.get("query", "")
     asked = _executor.submit(tmdb.raw, path, params)
-    hits = site_hits(kind, query) if query.strip() else []
-    status, data, retry = asked.result()
+    library = _executor.submit(library_ids, kind)
+    if query.strip():
+        live, complete = site_hits(kind, query, start + SITE_SHARE)
+        hits = _unique(live + remembered(kind, query))
+    else:
+        hits, complete = [], True
+    try:
+        status, data, retry = asked.result(
+            timeout=max(0.05, deadline - time.monotonic())
+        )
+    except concurrent.futures.TimeoutError:
+        status, data, retry, complete = 200, {"results": []}, None, False
     if status != 200 or not isinstance(data, dict):
         return status, data, retry
     items = [i for i in data.get("results") or [] if isinstance(i, dict)]
-    owned = library_ids(kind) if hits else set()
+    try:
+        owned = (
+            library.result(timeout=max(0.05, deadline - time.monotonic()))
+            if hits
+            else set()
+        )
+    except concurrent.futures.TimeoutError:
+        owned = set()
     kept, seen, used = [], set(), set()
     for item in items:
         matched = {n for n, h in enumerate(hits) if matches(item, h, kind)}
@@ -397,10 +475,17 @@ def _search(kind, path, params):
         h for n, h in enumerate(hits) if n not in used and relevant(h, query, kind)
     ][:REVERSE_LIMIT]
     language = params.get("language") or "de-DE"
-    for item in _resolve_all(kind, rest, language) if rest else []:
+    if rest:
+        found, resolved = _resolve_all(kind, rest, language, deadline)
+        complete = complete and resolved
+    else:
+        found = []
+    for item in found:
         if item.get("id") not in owned and item.get("id") not in seen:
             kept.append(item)
             seen.add(item.get("id"))
+    if not kept and not complete:
+        raise Incomplete("the downloader's sites are still answering, search again")
     return (
         200,
         {**data, "results": kept, "total_results": len(kept), "total_pages": 1},
@@ -441,6 +526,7 @@ def build_pool(kind, language):
         except Exception:
             logger.warning("Showcase of %s failed", site, exc_info=True)
             continue
+        remember(site, [{**e, "source": site} for e in entries if isinstance(e, dict)])
         for entry in entries:
             if not isinstance(entry, dict):
                 continue

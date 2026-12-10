@@ -80,6 +80,8 @@ def fliks_plugin_tmdb():
         status, body, retry = fliks_catalog.relay(request.args.get("path"), params)
     except fliks_catalog.RelayError as exc:
         return jsonify(error=str(exc)), 400
+    except fliks_catalog.Incomplete as exc:
+        return jsonify(status_message=str(exc)), 503
     except tmdb.TMDBError as exc:
         return jsonify(status_message=str(exc)), 503
     except Exception:
