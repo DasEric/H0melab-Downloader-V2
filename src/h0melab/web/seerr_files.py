@@ -30,7 +30,7 @@ def folder(identity):
         if collision:
             name += f" [tmdbid-{identity['tmdb_id']}]"
         conn.execute(
-            "INSERT INTO seerr_media VALUES (?,?,?,?)",
+            "INSERT INTO seerr_media(media_type,tmdb_id,imdb_id,folder) VALUES (?,?,?,?)",
             (
                 identity["media_type"],
                 identity["tmdb_id"],
@@ -39,6 +39,17 @@ def folder(identity):
             ),
         )
         return name
+
+
+def own_folder(identity):
+    """True when the movie was bound to a folder of its own (a Fliks request)."""
+    with db.session() as conn:
+        seerr.schema(conn)
+        row = conn.execute(
+            "SELECT own_folder FROM seerr_media WHERE media_type=? AND tmdb_id=?",
+            (identity["media_type"], identity["tmdb_id"]),
+        ).fetchone()
+    return bool(row and row[0])
 
 
 def output(entry, extension):
@@ -54,6 +65,8 @@ def output(entry, extension):
     name = folder(identity)
     if identity["media_type"] == "movie":
         path = root / (name + "." + extension)
+        if own_folder(identity):
+            path = root / name / (name + "." + extension)
     else:
         path = (
             root

@@ -42,7 +42,7 @@
   el('testFliks').addEventListener('click', async () => {
     try {
       const result = await apiSend('/api/integrations/fliks/test', 'POST', {});
-      status(`Verbindung erfolgreich${result.version ? ` (Fliks ${result.version})` : ''}. Der API-Key darf Anfragen lesen.`);
+      status(`Verbindung erfolgreich${result.version ? ` (Fliks ${result.version})` : ''}. Der API-Key darf Anfragen lesen und Titel neu einlesen.`);
     } catch (error) { status(error.message); }
   });
 

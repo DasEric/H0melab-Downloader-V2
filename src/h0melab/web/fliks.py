@@ -5,8 +5,13 @@ webhook for requests. It does have a REST API with system API keys, so the
 downloader asks it on a timer for approved movie and series requests
 (`GET /api/requests?status=approved`, header `X-Api-Key`). Each new one becomes
 a request of the existing Seerr pipeline: same identity check, source search,
-destinations and review flow. Fliks then picks the files up through its watched
-library folder and marks the request available on its own.
+destinations and review flow.
+
+Files go into the folder Fliks already chose for the title (`media.folderName`),
+movies included, and after each finished file the downloader asks Fliks to
+rescan that one title (`POST /api/media/{id}/rescan`, scope `media.edit`). Fliks
+then imports the file and marks the request available without waiting for its
+own library watch.
 
 Fliks ids live in their own range of `seerr_requests.request_id`
 (`ID_OFFSET` + Fliks id), so they can never collide with Seerr request ids.
@@ -32,8 +37,13 @@ INTERVAL = "H0MELAB_FLIKS_INTERVAL"
 
 ID_OFFSET = 1_000_000_000
 MAX_FLIKS_ID = 2147483647 - ID_OFFSET
-DEFAULT_INTERVAL = 120
-MIN_INTERVAL, MAX_INTERVAL = 30, 86400
+DEFAULT_INTERVAL = 30
+MIN_INTERVAL, MAX_INTERVAL = 10, 86400
+# A series finishes episode after episode: one rescan once it has gone quiet
+# for a moment instead of one per file, and a retry while one is still running.
+RESCAN_DELAY = 15
+RESCAN_RETRY = 30
+RESCAN_ATTEMPTS = 10
 PAGE_SIZE = 100
 MAX_PAGES = 20
 TIMEOUT = 20
@@ -44,10 +54,16 @@ _start_lock = threading.Lock()
 _run_lock = threading.Lock()
 _wake = threading.Event()
 _last = {"time": None, "error": "", "added": 0}
+_rescan_lock = threading.Lock()
+_rescans = {}
 
 
 class FliksError(RuntimeError):
     """Fliks could not be reached or answered in an unexpected way."""
+
+
+class NotLinkedYet(ValueError):
+    """Fliks approved the request but has not created its media row yet."""
 
 
 # ---------------------------------------------------------------------------
@@ -149,12 +165,13 @@ def collect_settings(payload, updates):
 # ---------------------------------------------------------------------------
 # Fliks API
 # ---------------------------------------------------------------------------
-def _get(path, **params):
+def _send(method, path, scope, **params):
     url, key = base_url(), os.environ.get(API_KEY, "").strip()
     if not url or not key:
         raise FliksError("Fliks URL and API key are required")
     try:
-        response = niquests.get(
+        response = niquests.request(
+            method,
             url + path,
             params=params or None,
             headers={"X-Api-Key": key, "Accept": "application/json"},
@@ -166,7 +183,12 @@ def _get(path, **params):
     if response.status_code == 401:
         raise FliksError("Fliks rejected the API key")
     if response.status_code == 403:
-        raise FliksError("The Fliks API key needs the requests.manage scope")
+        raise FliksError(f"The Fliks API key needs the {scope} scope")
+    return response
+
+
+def _get(path, **params):
+    response = _send("GET", path, "requests.manage", **params)
     if response.status_code != 200:
         raise FliksError(f"Fliks answered HTTP {response.status_code}")
     try:
@@ -175,10 +197,29 @@ def _get(path, **params):
         raise FliksError("Fliks answered with invalid JSON") from exc
 
 
+def rescan(media_id):
+    """Ask Fliks to read one title's folder again. True when it started, False when busy."""
+    response = _send("POST", f"/api/media/{media_id}/rescan", "media.edit")
+    if response.status_code == 409:
+        return False
+    if response.status_code not in (200, 201, 202, 204):
+        raise FliksError(f"Fliks answered HTTP {response.status_code} to the rescan")
+    return True
+
+
 def test_connection():
-    """Version (any key) and one request page (needs requests.manage)."""
+    """Version (any key), one request page (requests.manage), rescan rights (media.edit).
+
+    Fliks checks the scope before it looks the media up, so a rescan of an id that
+    cannot exist is 403 without media.edit and 404 with it: nothing is scanned.
+    """
     version = _get("/api/system/version")
     _get("/api/requests", status="approved", limit=1)
+    response = _send("POST", "/api/media/2147483647/rescan", "media.edit")
+    if response.status_code not in (400, 404):
+        raise FliksError(
+            f"Fliks answered HTTP {response.status_code} to the rescan check"
+        )
     if isinstance(version, dict):
         return str(version.get("version") or version.get("server") or "")[:80]
     return ""
@@ -239,9 +280,16 @@ def to_payload(row, resolve_seasons=None):
             seasons = resolve_seasons(tmdb_id)
             if not seasons:
                 raise ValueError("TMDB lists no seasons for this series")
+    media = row.get("media") if isinstance(row.get("media"), dict) else {}
+    media_id = _int(row.get("mediaId")) or _int(media.get("id"))
+    if media_id is None:
+        # An auto-approved request is committed before its media row: next poll.
+        raise NotLinkedYet("Fliks has not created the media of this request yet")
     title = row.get("title") if isinstance(row.get("title"), str) else ""
     user = row.get("user") if isinstance(row.get("user"), dict) else {}
     return {
+        "fliks_media_id": media_id,
+        "fliks_folder": _folder(media.get("folderName")),
         "event": "FLIKS_APPROVED",
         "source": "fliks",
         "fliks_request_id": fliks_id,
@@ -258,6 +306,41 @@ def to_payload(row, resolve_seasons=None):
         "title": title.strip()[:300],
         "requested_by": str(user.get("username") or "")[:200],
     }
+
+
+def _folder(value):
+    """Fliks' folder for the title when it is one plain, portable name, else None."""
+    from ..models.common.library_layout import safe_component
+
+    if not isinstance(value, str) or not value or len(value) > 200:
+        return None
+    return value if safe_component(value, "", max_length=200) == value else None
+
+
+def bind_folder(payload):
+    """Let the Seerr layout use Fliks' folder name, so Fliks' rescan finds the files.
+
+    A title the downloader already bound (an earlier Seerr request) keeps its folder.
+    """
+    from . import seerr
+
+    folder = payload.get("fliks_folder")
+    if not folder:
+        return False
+    with db.session() as conn:
+        seerr.schema(conn)
+        inserted = conn.execute(
+            "INSERT OR IGNORE INTO seerr_media(media_type,tmdb_id,imdb_id,folder,own_folder) "
+            "VALUES (?,?,NULL,?,1)",
+            (payload["media_type"], payload["tmdb_id"], folder),
+        ).rowcount
+    if not inserted:
+        logger.info(
+            "Fliks request #%s keeps the folder already bound to TMDB %s",
+            payload["fliks_request_id"],
+            payload["tmdb_id"],
+        )
+    return bool(inserted)
 
 
 def _whole_series_seasons(tmdb_id):
@@ -309,7 +392,10 @@ def sync_once():
                 payload = to_payload(row, _whole_series_seasons)
                 if payload is None:
                     continue
+                bind_folder(payload)
                 _queue_id, created = seerr.accept(payload)
+            except NotLinkedYet:
+                continue
             except Exception as exc:
                 # Stays approved in Fliks, so the next poll tries again.
                 logger.warning("Fliks request #%s skipped: %s", fliks_id, exc)
@@ -337,6 +423,57 @@ def status():
 
 def wake():
     _wake.set()
+
+
+# ---------------------------------------------------------------------------
+# Rescan after downloads
+# ---------------------------------------------------------------------------
+def after_download(item):
+    """Called by the worker for each finished file of a Seerr-pipeline queue item."""
+    if item.get("source") != "seerr" or not enabled():
+        return
+    from . import seerr
+
+    try:
+        payload = seerr.get_request(queue_id=item["id"])["payload"]
+        if payload.get("source") == "fliks" and payload.get("fliks_media_id"):
+            schedule_rescan(payload["fliks_media_id"])
+    except Exception:
+        # A rescan is a convenience: it must never fail the finished download.
+        logger.exception("Could not schedule the Fliks rescan")
+
+
+def schedule_rescan(media_id, delay=None, attempt=1):
+    """(Re)start the quiet-period timer of one title; the last file wins."""
+    with _rescan_lock:
+        old = _rescans.pop(media_id, None)
+        if old is not None:
+            old.cancel()
+        timer = threading.Timer(
+            RESCAN_DELAY if delay is None else delay,
+            _run_rescan,
+            args=(media_id, attempt),
+        )
+        timer.daemon = True
+        _rescans[media_id] = timer
+        timer.start()
+
+
+def _run_rescan(media_id, attempt):
+    with _rescan_lock:
+        _rescans.pop(media_id, None)
+    try:
+        started = rescan(media_id)
+    except FliksError as exc:
+        logger.warning("Fliks rescan of media #%s failed: %s", media_id, exc)
+        return
+    if started:
+        logger.info("Fliks rescan of media #%s requested", media_id)
+    elif attempt < RESCAN_ATTEMPTS:
+        # A scan of this title is still running: it may have missed the newest file.
+        schedule_rescan(media_id, RESCAN_RETRY, attempt + 1)
+    else:
+        logger.warning("Fliks stayed busy; media #%s was not rescanned", media_id)
 
 
 def ensure_started():

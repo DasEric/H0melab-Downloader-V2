@@ -209,6 +209,14 @@ def schema(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS seerr_media (
         media_type TEXT NOT NULL, tmdb_id INTEGER NOT NULL, imdb_id TEXT,
         folder TEXT NOT NULL, UNIQUE(media_type,tmdb_id), UNIQUE(media_type,folder))""")
+    # A movie bound with own_folder lives in <folder>/<folder>.<ext> (Fliks rescans
+    # only its media folder); every other movie stays a single file in the root.
+    if "own_folder" not in {
+        row[1] for row in conn.execute("PRAGMA table_info(seerr_media)")
+    }:
+        conn.execute(
+            "ALTER TABLE seerr_media ADD COLUMN own_folder INTEGER NOT NULL DEFAULT 0"
+        )
     conn.execute("""CREATE TABLE IF NOT EXISTS seerr_files (
         media_type TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER NOT NULL,
         episode INTEGER NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL,

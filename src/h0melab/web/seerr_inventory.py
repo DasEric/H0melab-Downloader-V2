@@ -159,7 +159,7 @@ def discover(root, identity, requested_seasons=()):
                 )
             if not existing:
                 conn.execute(
-                    "INSERT INTO seerr_media VALUES (?,?,?,?)",
+                    "INSERT INTO seerr_media(media_type,tmdb_id,imdb_id,folder) VALUES (?,?,?,?)",
                     ("tv", identity["tmdb_id"], identity.get("imdb_id"), name),
                 )
     # Persist only after the entire bounded inventory completed successfully.

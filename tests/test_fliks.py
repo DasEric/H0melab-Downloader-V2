@@ -18,6 +18,7 @@ def row(**overrides):
         "status": "approved",
         "seasons": None,
         "user": {"id": 2, "username": "eric", "avatar": None},
+        "media": {"id": 70, "folderName": "Interstellar (2014)"},
     }
     data.update(overrides)
     return data
@@ -260,12 +261,13 @@ def test_api_key_goes_in_the_header(configured, monkeypatch):
         def json(self):
             return {"data": [], "total": 0}
 
-    def fake_get(url, **kwargs):
-        sent.update(url=url, **kwargs)
+    def fake_request(method, url, **kwargs):
+        sent.update(method=method, url=url, **kwargs)
         return Response()
 
-    monkeypatch.setattr(fliks.niquests, "get", fake_get)
+    monkeypatch.setattr(fliks.niquests, "request", fake_request)
     assert fliks.approved_requests() == []
+    assert sent["method"] == "GET"
     assert sent["url"] == "http://fliks:4848/api/requests"
     assert sent["headers"]["X-Api-Key"] == KEY
     assert KEY not in sent["url"]
@@ -278,9 +280,231 @@ def test_http_errors_are_explained(configured, monkeypatch, code, message):
     class Response:
         status_code = code
 
-    monkeypatch.setattr(fliks.niquests, "get", lambda url, **kwargs: Response())
+    monkeypatch.setattr(
+        fliks.niquests, "request", lambda method, url, **kwargs: Response()
+    )
     with pytest.raises(fliks.FliksError, match=message):
         fliks.approved_requests()
+
+
+def answer(monkeypatch, codes, sent=None):
+    """Fake Fliks: each call takes the next status code."""
+    codes = list(codes)
+
+    class Response:
+        def __init__(self, code):
+            self.status_code = code
+
+        def json(self):
+            return {"version": "1.4.0", "data": [], "total": 0}
+
+    def fake_request(method, url, **kwargs):
+        if sent is not None:
+            sent.append((method, url))
+        return Response(codes.pop(0))
+
+    monkeypatch.setattr(fliks.niquests, "request", fake_request)
+
+
+@pytest.mark.parametrize("code", [201, 202, 200])
+def test_rescan_posts_to_the_media(configured, monkeypatch, code):
+    sent = []
+    answer(monkeypatch, [code], sent)
+    assert fliks.rescan(70) is True
+    assert sent == [("POST", "http://fliks:4848/api/media/70/rescan")]
+
+
+def test_rescan_reports_a_busy_title(configured, monkeypatch):
+    answer(monkeypatch, [409])
+    assert fliks.rescan(70) is False
+
+
+def test_rescan_needs_media_edit(configured, monkeypatch):
+    answer(monkeypatch, [403])
+    with pytest.raises(fliks.FliksError, match="media.edit"):
+        fliks.rescan(70)
+
+
+def test_connection_test_checks_both_scopes(configured, monkeypatch):
+    answer(monkeypatch, [200, 200, 404])
+    assert fliks.test_connection() == "1.4.0"
+    answer(monkeypatch, [200, 200, 403])
+    with pytest.raises(fliks.FliksError, match="media.edit"):
+        fliks.test_connection()
+
+
+# ---------------------------------------------------------------------------
+# Folder and rescan
+# ---------------------------------------------------------------------------
+def test_payload_carries_the_fliks_media_and_folder():
+    payload = fliks.to_payload(row())
+    assert payload["fliks_media_id"] == 70
+    assert payload["fliks_folder"] == "Interstellar (2014)"
+    assert fliks.to_payload(row(media=None, mediaId=71))["fliks_media_id"] == 71
+
+
+@pytest.mark.parametrize("name", ["a/b", "..", "x" * 300, "", 5, "bad:name"])
+def test_unsafe_fliks_folders_are_not_used(name):
+    assert (
+        fliks.to_payload(row(media={"id": 70, "folderName": name}))["fliks_folder"]
+        is None
+    )
+
+
+def test_request_without_media_waits_for_the_next_poll(configured, monkeypatch):
+    serve(monkeypatch, [row(media=None, mediaId=None)])
+    assert fliks.sync_once() == 0
+    serve(monkeypatch, [row()])
+    assert fliks.sync_once() == 1
+
+
+def test_fliks_movie_lands_in_the_fliks_folder(configured, monkeypatch, tmp_path):
+    from h0melab.web import seerr_files
+
+    monkeypatch.setattr(
+        seerr_files.media_targets, "resolve", lambda kind: (1, tmp_path, 0)
+    )
+    serve(monkeypatch, [row()])
+    fliks.sync_once()
+    entry = {
+        "_seerr_identity": {
+            "media_type": "movie",
+            "tmdb_id": 157336,
+            "title": "Interstellar",
+            "release_year": 2014,
+        },
+        "season": 0,
+        "episode": 0,
+    }
+    _root, path = seerr_files.output(entry, "mkv")
+    assert path == tmp_path / "Interstellar (2014)" / "Interstellar (2014).mkv"
+
+
+def test_series_uses_the_fliks_folder(configured, monkeypatch, tmp_path):
+    from h0melab.web import seerr_files
+
+    monkeypatch.setattr(
+        seerr_files.media_targets, "resolve", lambda kind: (1, tmp_path, 0)
+    )
+    serve(
+        monkeypatch,
+        [
+            row(
+                mediaType="series",
+                tmdbId=1405,
+                seasons=[1],
+                media={"id": 80, "folderName": "Dexter"},
+            )
+        ],
+    )
+    fliks.sync_once()
+    entry = {
+        "_seerr_identity": {
+            "media_type": "tv",
+            "tmdb_id": 1405,
+            "title": "Dexter (DE)",
+        },
+        "season": 1,
+        "episode": 2,
+    }
+    _root, path = seerr_files.output(entry, "mkv")
+    assert path == tmp_path / "Dexter" / "Season 01" / "Dexter S01E02.mkv"
+
+
+def test_a_seerr_movie_stays_a_single_file(monkeypatch, tmp_path):
+    from h0melab.web import seerr_files
+
+    monkeypatch.setattr(
+        seerr_files.media_targets, "resolve", lambda kind: (1, tmp_path, 0)
+    )
+    entry = {
+        "_seerr_identity": {
+            "media_type": "movie",
+            "tmdb_id": 603,
+            "title": "Matrix",
+            "release_year": 1999,
+        },
+        "season": 0,
+        "episode": 0,
+    }
+    _root, path = seerr_files.output(entry, "mkv")
+    assert path == tmp_path / "Matrix (1999).mkv"
+
+
+def test_an_earlier_binding_keeps_its_folder(configured, monkeypatch):
+    with db.session() as conn:
+        seerr.schema(conn)
+        conn.execute(
+            "INSERT INTO seerr_media(media_type,tmdb_id,imdb_id,folder) VALUES ('movie',157336,NULL,'Interstellar')"
+        )
+    assert fliks.bind_folder(fliks.to_payload(row())) is False
+
+
+def test_finished_file_schedules_a_rescan(configured, monkeypatch):
+    scheduled = []
+    monkeypatch.setattr(fliks, "schedule_rescan", scheduled.append)
+    serve(monkeypatch, [row()])
+    fliks.sync_once()
+    with db.session() as conn:
+        qid = conn.execute("SELECT id FROM download_queue").fetchone()[0]
+    fliks.after_download({"id": qid, "source": "seerr"})
+    assert scheduled == [70]
+
+
+def test_seerr_downloads_trigger_no_fliks_rescan(configured, monkeypatch):
+    scheduled = []
+    monkeypatch.setattr(fliks, "schedule_rescan", scheduled.append)
+    qid, _ = seerr.accept(
+        seerr.parse_payload(
+            {
+                "notification_type": "MEDIA_APPROVED",
+                "media_type": "movie",
+                "media_tmdbid": "603",
+                "request_id": "9",
+            }
+        )
+    )
+    fliks.after_download({"id": qid, "source": "seerr"})
+    assert scheduled == []
+
+
+def test_rescans_of_one_title_are_merged(monkeypatch):
+    timers = []
+
+    class Timer:
+        def __init__(self, delay, func, args):
+            self.delay, self.args, self.cancelled = delay, args, False
+            timers.append(self)
+
+        def cancel(self):
+            self.cancelled = True
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(fliks.threading, "Timer", Timer)
+    monkeypatch.setattr(fliks, "_rescans", {})
+    fliks.schedule_rescan(80)
+    fliks.schedule_rescan(80)
+    assert [t.cancelled for t in timers] == [True, False]
+    assert timers[-1].delay == fliks.RESCAN_DELAY
+
+
+def test_busy_rescan_is_retried(monkeypatch):
+    retries = []
+    monkeypatch.setattr(fliks, "rescan", lambda media_id: False)
+    monkeypatch.setattr(
+        fliks,
+        "schedule_rescan",
+        lambda media_id, delay=None, attempt=1: retries.append(
+            (media_id, delay, attempt)
+        ),
+    )
+    fliks._run_rescan(80, 1)
+    assert retries == [(80, fliks.RESCAN_RETRY, 2)]
+    retries.clear()
+    fliks._run_rescan(80, fliks.RESCAN_ATTEMPTS)
+    assert retries == []
 
 
 # ---------------------------------------------------------------------------

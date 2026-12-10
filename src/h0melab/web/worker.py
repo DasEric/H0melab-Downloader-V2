@@ -333,6 +333,9 @@ def _process(item):
                     from . import jellyfin, plex
                     jellyfin.refresh(refresh_kind)
                     plex.refresh(refresh_kind)
+                    if item.get("source") == "seerr":
+                        from . import fliks
+                        fliks.after_download(item)
             finally:
                 captcha._local.queue_id = None
                 clear_episode_download_context()
