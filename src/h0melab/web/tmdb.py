@@ -24,7 +24,8 @@ def configured():
     return bool(os.environ.get(TMDB_KEY, "").strip())
 
 
-def _get(path, **params):
+def _auth(params):
+    """Headers for a TMDB call; a v3 key goes into `params` instead."""
     token = os.environ.get(TMDB_KEY, "").strip()
     if not token:
         raise TMDBError("TMDB is not configured")
@@ -33,6 +34,33 @@ def _get(path, **params):
         headers["Authorization"] = f"Bearer {token}"
     else:
         params["api_key"] = token
+    return headers
+
+
+def raw(path, params):
+    """One TMDB GET as TMDB answered it: (status, JSON or None, Retry-After or None).
+
+    For relaying TMDB to the Fliks plugin, which maps every status itself.
+    Raises TMDBTransientError when TMDB cannot be reached.
+    """
+    params = dict(params)
+    headers = _auth(params)
+    try:
+        response = requests.get(
+            f"{BASE_URL}/{path.lstrip('/')}", params=params,
+            headers=headers, timeout=15, allow_redirects=False,
+        )
+    except Exception:
+        raise TMDBTransientError("TMDB request failed") from None
+    try:
+        data = response.json()
+    except (ValueError, TypeError):
+        data = None
+    return response.status_code, data, response.headers.get("Retry-After")
+
+
+def _get(path, **params):
+    headers = _auth(params)
     for attempt in range(3):
         try:
             response = requests.get(

@@ -34,6 +34,9 @@ ENABLED = "H0MELAB_FLIKS_ENABLED"
 URL = "H0MELAB_FLIKS_URL"
 API_KEY = "H0MELAB_FLIKS_API_KEY"
 INTERVAL = "H0MELAB_FLIKS_INTERVAL"
+# With the H0melab plugin installed in Fliks, Fliks asks for downloads itself
+# (`fliks_plugin.py`) and the request poller below stands down.
+PLUGIN = "H0MELAB_FLIKS_PLUGIN"
 
 ID_OFFSET = 1_000_000_000
 MAX_FLIKS_ID = 2147483647 - ID_OFFSET
@@ -73,6 +76,10 @@ def enabled():
     return os.environ.get(ENABLED, "0") == "1"
 
 
+def plugin_mode():
+    return os.environ.get(PLUGIN, "0") == "1"
+
+
 def base_url():
     return os.environ.get(URL, "").strip().rstrip("/")
 
@@ -88,6 +95,7 @@ def interval():
 def settings():
     return {
         "enabled": enabled(),
+        "plugin": plugin_mode(),
         "url": base_url(),
         "key_set": bool(os.environ.get(API_KEY, "").strip()),
         "interval": interval(),
@@ -105,6 +113,10 @@ def collect_settings(payload, updates):
         if not isinstance(payload["enabled"], bool):
             raise SettingsError("fliks.enabled must be a boolean")
         updates[ENABLED] = "1" if payload["enabled"] else "0"
+    if "plugin" in payload:
+        if not isinstance(payload["plugin"], bool):
+            raise SettingsError("fliks.plugin must be a boolean")
+        updates[PLUGIN] = "1" if payload["plugin"] else "0"
     if "url" in payload:
         value = payload["url"]
         if not isinstance(value, str) or any(
@@ -207,14 +219,60 @@ def rescan(media_id):
     return True
 
 
-def test_connection():
-    """Version (any key), one request page (requests.manage), rescan rights (media.edit).
+def media_details(media_id):
+    """`GET /api/media/{id}`: the title with its seasons, episodes and files (media.read)."""
+    response = _send("GET", f"/api/media/{media_id}", "media.read")
+    if response.status_code == 404:
+        raise FliksError(f"Fliks has no media #{media_id}")
+    if response.status_code != 200:
+        raise FliksError(f"Fliks answered HTTP {response.status_code}")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise FliksError("Fliks answered with invalid JSON") from exc
+    if not isinstance(data, dict):
+        raise FliksError("Fliks answered with an unexpected media")
+    return data
 
-    Fliks checks the scope before it looks the media up, so a rescan of an id that
-    cannot exist is 403 without media.edit and 404 with it: nothing is scanned.
+
+def library_tmdb_ids(kind):
+    """TMDB ids of every movie or series (`kind`) the Fliks library holds (media.read)."""
+    response = _send("GET", "/api/media", "media.read", type=kind, limit=0)
+    if response.status_code != 200:
+        raise FliksError(f"Fliks answered HTTP {response.status_code}")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise FliksError("Fliks answered with invalid JSON") from exc
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise FliksError("Fliks answered with an unexpected media list")
+    return {
+        row["tmdbId"]
+        for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get("tmdbId"), int)
+        and not isinstance(row.get("tmdbId"), bool)
+    }
+
+
+def test_connection():
+    """Version (any key), then the rights the chosen mode needs.
+
+    Poller: one request page (requests.manage). Plugin: a media read (media.read).
+    Both: rescan rights (media.edit). Fliks checks the scope before it looks the
+    media up, so an id that cannot exist is 403 without the scope and 404 with it:
+    nothing is read or scanned.
     """
     version = _get("/api/system/version")
-    _get("/api/requests", status="approved", limit=1)
+    if plugin_mode():
+        response = _send("GET", "/api/media/2147483647", "media.read")
+        if response.status_code not in (400, 404):
+            raise FliksError(
+                f"Fliks answered HTTP {response.status_code} to the media check"
+            )
+    else:
+        _get("/api/requests", status="approved", limit=1)
     response = _send("POST", "/api/media/2147483647/rescan", "media.edit")
     if response.status_code not in (400, 404):
         raise FliksError(
@@ -485,7 +543,9 @@ def ensure_started():
 
     def loop():
         while True:
-            if enabled():
+            # In plugin mode Fliks hands its requests over itself: polling them
+            # as well would queue every title twice.
+            if enabled() and not plugin_mode():
                 try:
                     sync_once()
                 except FliksError as exc:

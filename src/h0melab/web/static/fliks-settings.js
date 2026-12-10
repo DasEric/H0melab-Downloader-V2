@@ -8,12 +8,13 @@
   async function load() {
     const cfg = await apiFetch('/api/integrations/fliks/status', {timeoutMs: 15000});
     el('fliksEnabled').checked = cfg.enabled;
+    el('fliksPlugin').checked = cfg.plugin;
     el('fliksUrl').value = cfg.url;
     el('fliksInterval').value = cfg.interval;
     el('fliksKey').value = '';
     el('fliksClearKey').checked = false;
     const parts = [
-      cfg.enabled ? 'Aktiv' : 'Deaktiviert',
+      cfg.enabled ? (cfg.plugin ? 'Aktiv (Plugin)' : 'Aktiv') : 'Deaktiviert',
       `API-Key ${cfg.key_set ? 'gespeichert' : 'fehlt'}`,
       `TMDB ${cfg.tmdb_configured ? 'konfiguriert' : 'fehlt'}`,
       `Ziele ${cfg.targets_configured ? 'konfiguriert' : 'fehlen'}`,
@@ -28,6 +29,7 @@
     try {
       const body = {
         enabled: el('fliksEnabled').checked,
+        plugin: el('fliksPlugin').checked,
         url: el('fliksUrl').value.trim(),
         interval: Number(el('fliksInterval').value),
       };
@@ -42,7 +44,8 @@
   el('testFliks').addEventListener('click', async () => {
     try {
       const result = await apiSend('/api/integrations/fliks/test', 'POST', {});
-      status(`Verbindung erfolgreich${result.version ? ` (Fliks ${result.version})` : ''}. Der API-Key darf Anfragen lesen und Titel neu einlesen.`);
+      const rights = el('fliksPlugin').checked ? 'Titel lesen und neu einlesen' : 'Anfragen lesen und Titel neu einlesen';
+      status(`Verbindung erfolgreich${result.version ? ` (Fliks ${result.version})` : ''}. Der API-Key darf ${rights}.`);
     } catch (error) { status(error.message); }
   });
 
