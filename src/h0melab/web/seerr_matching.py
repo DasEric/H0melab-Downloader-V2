@@ -196,7 +196,11 @@ def hard_conflict(identity, hit):
             return True
     for field in ("tmdb_id", "imdb_id"):
         actual, expected = hit.get(field), identity.get(field)
-        if actual not in (None, "") and expected not in (None, "") and actual != expected:
+        if (
+            actual not in (None, "")
+            and expected not in (None, "")
+            and actual != expected
+        ):
             return True
     return False
 

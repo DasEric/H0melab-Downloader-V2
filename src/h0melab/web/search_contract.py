@@ -80,8 +80,11 @@ def source_capabilities():
             "backend": "video",
             "enabled": bool(enabled.get(site)),
             "browse_paths": list(BROWSE_PATHS.get(site, ())),
-            **({"input_mode": "text_or_url", "text_search": True, "collections": True}
-               if site in ("zdf", "dmax") else {}),
+            **(
+                {"input_mode": "text_or_url", "text_search": True, "collections": True}
+                if site in ("zdf", "dmax")
+                else {}
+            ),
         }
         for site in SITE_ORDER
     ]

@@ -18,7 +18,11 @@ MEDIA_KINDS = ("ebook", "audiobook", "podcast")
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _SPACE = re.compile(r"\s+")
 _WINDOWS_NAMES = {
-    "CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
     *(f"LPT{i}" for i in range(1, 10)),
 }
 
@@ -93,10 +97,17 @@ def media_path(root: str | Path, item: LibraryItem) -> Path:
         path = folder / f"{name}.{safe_extension(item.extension, 'mp3')}"
     else:
         show = safe_component(item.title, "Unbekannter Podcast")
-        year = re.sub(r"[^0-9]", "", str(item.episode_date or item.year))[:4] or "Unbekannt"
+        year = (
+            re.sub(r"[^0-9]", "", str(item.episode_date or item.year))[:4]
+            or "Unbekannt"
+        )
         date = str(item.episode_date or "").strip()[:10]
         episode = safe_component(item.episode_title or item.title, "Unbekannte Episode")
-        name = f"{date} - {episode}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else episode
+        name = (
+            f"{date} - {episode}"
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date)
+            else episode
+        )
         path = root / show / year / f"{name}.{safe_extension(item.extension, 'mp3')}"
     return _inside(root, path)
 
@@ -106,13 +117,21 @@ def sidecar_paths(media_file: str | Path) -> dict[str, Path]:
     return {"cover": folder / "cover.jpg", "metadata": folder / "metadata.opf"}
 
 
-def opf_bytes(item: LibraryItem, *, identifier: str = "", description: str = "") -> bytes:
+def opf_bytes(
+    item: LibraryItem, *, identifier: str = "", description: str = ""
+) -> bytes:
     """Create a small standards-based OPF sidecar understood by Jellyfin."""
     package = ET.Element(
         "package",
-        {"xmlns": "http://www.idpf.org/2007/opf", "version": "2.0", "unique-identifier": "id"},
+        {
+            "xmlns": "http://www.idpf.org/2007/opf",
+            "version": "2.0",
+            "unique-identifier": "id",
+        },
     )
-    metadata = ET.SubElement(package, "metadata", {"xmlns:dc": "http://purl.org/dc/elements/1.1/"})
+    metadata = ET.SubElement(
+        package, "metadata", {"xmlns:dc": "http://purl.org/dc/elements/1.1/"}
+    )
     values = {
         "title": item.title,
         "creator": item.author,
@@ -123,7 +142,9 @@ def opf_bytes(item: LibraryItem, *, identifier: str = "", description: str = "")
     }
     for name, value in values.items():
         if value:
-            node = ET.SubElement(metadata, f"{{http://purl.org/dc/elements/1.1/}}{name}")
+            node = ET.SubElement(
+                metadata, f"{{http://purl.org/dc/elements/1.1/}}{name}"
+            )
             node.text = str(value)
             if name == "identifier":
                 node.set("id", "id")

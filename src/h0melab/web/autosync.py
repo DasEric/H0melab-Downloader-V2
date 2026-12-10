@@ -176,21 +176,30 @@ def _validated_provider(name):
 
 
 def add_subscription(
-    *, series_url, language, provider=None, custom_path_id=None, subtitle_language="none"
+    *,
+    series_url,
+    language,
+    provider=None,
+    custom_path_id=None,
+    subtitle_language="none",
 ):
     """Validate and add one tracked copy, recording its language-specific baseline."""
     canonical, site = canonical_series_url(series_url)
     if not isinstance(language, str):
         raise TypeError("language must be a string.")
     if language not in SITE_LANGUAGES[site]:
-        raise ValueError(f"{language or 'The selected language'} is not supported here.")
+        raise ValueError(
+            f"{language or 'The selected language'} is not supported here."
+        )
     if not isinstance(subtitle_language, str):
         raise TypeError("subtitle_language must be a string.")
     subtitle_language = subtitle_language.strip().lower() or "none"
     if subtitle_language not in ("none", "deu"):
         raise ValueError("subtitle_language must be 'none' or 'deu'.")
     if site != "sto" and subtitle_language != "none":
-        raise ValueError("Soft subtitles are currently supported only for SerienStream.")
+        raise ValueError(
+            "Soft subtitles are currently supported only for SerienStream."
+        )
     if custom_path_id is not None:
         if isinstance(custom_path_id, bool) or not isinstance(custom_path_id, int):
             raise TypeError("custom_path_id must be an integer or null.")
@@ -211,7 +220,9 @@ def add_subscription(
         provider=chosen_provider,
         subtitle_language=subtitle_language,
         custom_path_id=custom_path_id,
-        baseline_episodes=sorted(_episode_key(numbers) for numbers in inventory.values()),
+        baseline_episodes=sorted(
+            _episode_key(numbers) for numbers in inventory.values()
+        ),
     )
     return db.get_autosync_series_item(series_id)
 
@@ -280,7 +291,9 @@ def episodes_in_folder(folder, language=None, subtitle_language="none"):
 def _downloaded(subscription):
     separated = paths.lang_separation_enabled()
     have = set()
-    for folder in _matching_folders(_subscription_base(subscription), subscription["title"]):
+    for folder in _matching_folders(
+        _subscription_base(subscription), subscription["title"]
+    ):
         have |= episodes_in_folder(
             folder,
             None if separated else subscription["language"],

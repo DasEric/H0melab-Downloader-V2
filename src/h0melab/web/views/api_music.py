@@ -12,21 +12,23 @@ def register(bp):
     bp.add_url_rule("/music/search", view_func=music_search, methods=["POST"])
     bp.add_url_rule("/music/search/<search_id>", view_func=music_search_state)
     bp.add_url_rule(
-        "/music/search/<search_id>", view_func=music_search_delete,
-        methods=["DELETE"], endpoint="music_search_delete",
+        "/music/search/<search_id>",
+        view_func=music_search_delete,
+        methods=["DELETE"],
+        endpoint="music_search_delete",
     )
     bp.add_url_rule("/music/download", view_func=music_download, methods=["POST"])
     bp.add_url_rule("/music/cover", view_func=music_cover_fetch, methods=["POST"])
     bp.add_url_rule("/music/cover/<key>", view_func=music_cover)
     bp.add_url_rule("/music/transfers", view_func=music_transfers)
+    bp.add_url_rule("/music/transfers/cancel", view_func=music_cancel, methods=["POST"])
+    bp.add_url_rule("/music/transfers/clear", view_func=music_clear, methods=["POST"])
     bp.add_url_rule(
-        "/music/transfers/cancel", view_func=music_cancel, methods=["POST"]
+        "/settings/soulseek/restart", view_func=soulseek_restart, methods=["POST"]
     )
     bp.add_url_rule(
-        "/music/transfers/clear", view_func=music_clear, methods=["POST"]
+        "/settings/soulseek/update", view_func=soulseek_update, methods=["POST"]
     )
-    bp.add_url_rule("/settings/soulseek/restart", view_func=soulseek_restart, methods=["POST"])
-    bp.add_url_rule("/settings/soulseek/update", view_func=soulseek_update, methods=["POST"])
 
 
 def _error(exc):
@@ -40,7 +42,11 @@ def music_status():
         return jsonify({"configured": False})
     soulseek_runtime.ensure_started()
     runtime = soulseek_runtime.status()
-    base = {"configured": True, "phase": runtime["phase"], "message": runtime["message"]}
+    base = {
+        "configured": True,
+        "phase": runtime["phase"],
+        "message": runtime["message"],
+    }
     if runtime["phase"] != "running":
         return jsonify({**base, "reachable": False})
     try:
@@ -101,7 +107,9 @@ def music_cover_fetch():
     body = request.get_json(silent=True) or {}
     try:
         return jsonify(
-            soulseek.fetch_cover(body.get("username"), body.get("filename"), body.get("size"))
+            soulseek.fetch_cover(
+                body.get("username"), body.get("filename"), body.get("size")
+            )
         )
     except soulseek.SoulseekError as exc:
         return _error(exc)

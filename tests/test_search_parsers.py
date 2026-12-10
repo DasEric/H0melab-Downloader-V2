@@ -21,20 +21,19 @@ def fixture(name):
 @pytest.fixture
 def genre_list_page(monkeypatch):
     monkeypatch.setattr(
-        search, "_fetch_homepage", lambda: fixture("h0melab_genre_list.html")
+        search, "_fetch_search_page", lambda: fixture("h0melab_genre_list.html")
     )
 
 
-@pytest.fixture
-def genre_page(monkeypatch):
-    """Serve the saved genre page for any slug and page number."""
+def _serve(monkeypatch, text):
+    """Serve the given page for any URL and record the URLs asked for."""
     calls = []
 
     class Response:
-        text = fixture("h0melab_genre_page.html")
-
         def raise_for_status(self):
             return None
+
+    Response.text = text
 
     def get(url, *args, **kwargs):
         calls.append(url)
@@ -44,10 +43,16 @@ def genre_page(monkeypatch):
     return calls
 
 
+@pytest.fixture
+def genre_page(monkeypatch):
+    """Serve the saved genre page for any slug and page number."""
+    return _serve(monkeypatch, fixture("h0melab_genre_page.html"))
+
+
 # ---------------------------------------------------------------------------
 # The genre list
 # ---------------------------------------------------------------------------
-def test_every_genre_is_read_off_the_homepage(genre_list_page):
+def test_every_genre_is_read_off_the_search_page(genre_list_page):
     genres = search.fetch_genres()
     assert len(genres) == 34
     assert genres[0] == {"name": "Abenteuer", "slug": "abenteuer"}
@@ -65,19 +70,19 @@ def test_slugs_are_url_safe(genre_list_page):
         assert " " not in genre["slug"]
 
 
-def test_umlauts_map_to_transliterated_slugs(genre_list_page):
+def test_umlauts_map_to_the_site_slugs(genre_list_page):
     by_name = {genre["name"]: genre["slug"] for genre in search.fetch_genres()}
-    assert by_name["Komödie"] == "komoedie"
-    assert by_name["Actionkomödie"] == "actionkomoedie"
+    assert by_name["Komödie"] == "komodie"
+    assert by_name["Actionkomödie"] == "actionkomodie"
 
 
-def test_a_homepage_that_cannot_be_fetched_has_no_genres(monkeypatch):
-    monkeypatch.setattr(search, "_fetch_homepage", lambda: None)
+def test_a_search_page_that_cannot_be_fetched_has_no_genres(monkeypatch):
+    monkeypatch.setattr(search, "_fetch_search_page", lambda: None)
     assert search.fetch_genres() == []
 
 
 def test_a_page_without_genres_has_no_static_fallback(monkeypatch):
-    monkeypatch.setattr(search, "_fetch_homepage", lambda: "<html>redesigned</html>")
+    monkeypatch.setattr(search, "_fetch_search_page", lambda: "<html>redesigned</html>")
     assert search.fetch_genres() == []
 
 
@@ -89,9 +94,12 @@ def test_the_cards_are_parsed(genre_page):
     assert len(result["results"]) == 4
     first = result["results"][0]
     assert first["title"] == "BULLBUSTER"
+    # The app keeps the /anime/stream/ form its history and settings store
     assert first["url"] == "https://aniworld.to/anime/stream/bullbuster"
-    assert first["genre"] == "Mecha"
-    assert first["poster_url"].startswith("https://aniworld.to/public/img/cover/")
+    assert first["genre"] == ""
+    assert first["poster_url"] == (
+        "https://aniworld.to/media/images/channel/desktop/bullbuster-pgjqnlee?format=jpg"
+    )
 
 
 def test_titles_are_unescaped(genre_page):
@@ -107,7 +115,7 @@ def test_page_one_has_no_suffix(genre_page):
 
 def test_later_pages_are_numbered(genre_page):
     search.fetch_genre_animes("mecha", page=3)
-    assert genre_page == ["https://aniworld.to/genre/mecha/3"]
+    assert genre_page == ["https://aniworld.to/genre/mecha?page=3"]
 
 
 def test_a_slug_is_url_encoded(genre_page):
@@ -120,8 +128,10 @@ def test_more_pages_are_detected_from_the_pager(genre_page):
     assert search.fetch_genre_animes("mecha", page=2)["has_more"] is True
 
 
-def test_the_last_page_reports_no_more(genre_page):
+def test_the_last_page_reports_no_more(monkeypatch):
     """The pager stops linking forward once there is nothing after it."""
+    last_page = fixture("h0melab_genre_page.html").replace(' rel="next"', "")
+    _serve(monkeypatch, last_page)
     assert search.fetch_genre_animes("mecha", page=4)["has_more"] is False
 
 
@@ -155,6 +165,109 @@ def test_every_card_has_the_fields_the_ui_needs(genre_page):
     for item in search.fetch_genre_animes("mecha")["results"]:
         assert set(item) == {"title", "url", "genre", "poster_url"}
         assert item["title"] and item["url"]
+
+
+# ---------------------------------------------------------------------------
+# The homepage shelves and the search
+# ---------------------------------------------------------------------------
+def _poster(slug, title, rank=""):
+    """One homepage shelf card; covers carry no alt text, the title span does."""
+    number = f'<span class="v2-poster__num" aria-hidden="true">{rank}</span>'
+    return (
+        f'<li class="v2-shelf__item"><a href="/anime/{slug}" class="v2-poster">'
+        f'{number if rank else ""}<span class="v2-poster__cover"><picture>'
+        f'<img src="/media/images/channel/mobile/{slug}-x1?format=jpg" alt="" '
+        'loading="lazy"></picture></span><span class="v2-poster__text">'
+        f'<span class="v2-poster__title" title="{title}">{title}</span>'
+        "</span></a></li>"
+    )
+
+
+HOMEPAGE = (
+    '<section class="v2-section"><h2 id="v2-trending-title">Angesagt</h2>'
+    '<div class="tab-pane fade show active" id="v2-rank-now">'
+    + _poster("overgeared", "Overgeared", 1)
+    + _poster("fool-night", "Fool Night", 2)
+    + '</div><div class="tab-pane fade" id="v2-rank-today">'
+    + _poster("one-piece", "One Piece", 1)
+    + "</div></section>"
+    '<section class="v2-section"><h2 id="v2-new-title">Neu auf AniWorld</h2>'
+    + _poster("expelled-from-paradise", "Expelled from Paradise")
+    + _poster("so-whats-wrong", "So What&#039;s Wrong with Getting Reborn?")
+    + "</section>"
+)
+
+
+def test_the_new_shelf_is_read_off_the_homepage(monkeypatch):
+    monkeypatch.setattr(search, "_fetch_homepage", lambda: HOMEPAGE)
+    animes = search.fetch_new_animes()
+    assert [anime["title"] for anime in animes] == [
+        "Expelled from Paradise",
+        "So What's Wrong with Getting Reborn?",
+    ]
+    assert animes[0] == {
+        "title": "Expelled from Paradise",
+        "url": "https://aniworld.to/anime/stream/expelled-from-paradise",
+        "genre": "",
+        "poster_url": "https://aniworld.to/media/images/channel/mobile/"
+        "expelled-from-paradise-x1?format=jpg",
+    }
+
+
+def test_the_popular_shelf_is_the_current_tab_only(monkeypatch):
+    monkeypatch.setattr(search, "_fetch_homepage", lambda: HOMEPAGE)
+    titles = [anime["title"] for anime in search.fetch_popular_animes()]
+    assert titles == ["Overgeared", "Fool Night"]
+
+
+def test_a_homepage_that_cannot_be_fetched_has_no_shelves(monkeypatch):
+    monkeypatch.setattr(search, "_fetch_homepage", lambda: None)
+    assert search.fetch_new_animes() is None
+    assert search.fetch_popular_animes() is None
+
+
+def test_a_redesigned_homepage_has_empty_shelves(monkeypatch):
+    monkeypatch.setattr(search, "_fetch_homepage", lambda: "<html>redesigned</html>")
+    assert search.fetch_new_animes() == []
+    assert search.fetch_popular_animes() == []
+
+
+SEARCH_PAGE = """
+<div class="search-shelf__item"><div class="card cover-card">
+  <a href="/anime/naruto" class="d-block show-cover"><picture>
+    <img src="/media/images/channel/desktop/naruto-dlge0igr?format=jpg" alt="Naruto">
+  </picture></a>
+  <div class="card-body"><h6 class="show-title mb-0 small" title="Naruto">Naruto</h6></div>
+</div></div>
+<div class="search-shelf__item"><div class="card cover-card">
+  <a href="/anime/naruto-shippuden" class="d-block show-cover"><picture>
+    <img src="/media/images/channel/desktop/naruto-shippuden-0xwhi4ob?format=jpg" alt="">
+  </picture></a>
+  <div class="card-body"><h6 class="show-title mb-0 small" title="Naruto Shippuden">
+    Naruto Shippuden</h6></div>
+</div></div>
+<a href="/anime/naruto/staffel-1/episode-29" class="search-episode">Folge 29</a>
+"""
+
+
+def test_the_search_returns_series_links(monkeypatch):
+    calls = _serve(monkeypatch, SEARCH_PAGE)
+    results = search.query("naruto")
+    assert calls == [search.SEARCH_URL]
+    assert results == [
+        {
+            "title": "Naruto",
+            "link": "/anime/stream/naruto",
+            "poster_url": "https://aniworld.to/media/images/channel/desktop/"
+            "naruto-dlge0igr?format=jpg",
+        },
+        {
+            "title": "Naruto Shippuden",
+            "link": "/anime/stream/naruto-shippuden",
+            "poster_url": "https://aniworld.to/media/images/channel/desktop/"
+            "naruto-shippuden-0xwhi4ob?format=jpg",
+        },
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -234,7 +347,7 @@ def test_a_series_announced_twice_is_collapsed_with_its_languages_merged(
 
 def test_the_date_is_read_off_the_row(new_episodes_page):
     episodes = _by_url(search.fetch_new_episodes())
-    assert episodes[OGRE]["date"] == "Sa, 12.09.2026"
+    assert episodes[OGRE]["date"] == "12.09.2026 18:18"
 
 
 def test_a_failed_feed_fetch_returns_nothing(monkeypatch):

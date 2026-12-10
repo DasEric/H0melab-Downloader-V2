@@ -28,14 +28,29 @@ KEYS = {
 }
 
 AUDIO_EXTENSIONS = {
-    "aac", "aif", "aiff", "alac", "ape", "dsf", "flac", "m4a", "mp3",
-    "ogg", "opus", "wav", "wma", "wv",
+    "aac",
+    "aif",
+    "aiff",
+    "alac",
+    "ape",
+    "dsf",
+    "flac",
+    "m4a",
+    "mp3",
+    "ogg",
+    "opus",
+    "wav",
+    "wma",
+    "wv",
 }
 LOSSLESS_EXTENSIONS = {"aif", "aiff", "alac", "ape", "dsf", "flac", "wav", "wv"}
 IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp", "gif"}
 IMAGE_TYPES = {
-    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
-    "webp": "image/webp", "gif": "image/gif",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
 }
 # Names people give the album art, best guess first
 COVER_NAMES = ("cover", "folder", "front", "albumart", "album", "artwork")
@@ -114,7 +129,9 @@ def _request(method, path, *, json=None, params=None, connection=None):
         )
     except Exception as exc:  # niquests raises several transport types
         logger.warning("Soulseek service request %s %s failed: %s", method, path, exc)
-        raise SoulseekError("The Soulseek service is not reachable", status=503) from None
+        raise SoulseekError(
+            "The Soulseek service is not reachable", status=503
+        ) from None
     status = response.status_code or 0
     if status in (401, 403):
         raise SoulseekError("The Soulseek service rejected the token", status=502)
@@ -319,7 +336,9 @@ def _pick_cover(candidates, username):
 def search_state(search_id):
     _check_search_id(search_id)
     search = _request("GET", f"/searches/{search_id}") or {}
-    complete = bool(search.get("isComplete")) or "Completed" in str(search.get("state") or "")
+    complete = bool(search.get("isComplete")) or "Completed" in str(
+        search.get("state") or ""
+    )
     responses = _request("GET", f"/searches/{search_id}/responses") or []
     releases = group_responses(responses)
     return {
@@ -419,7 +438,9 @@ def transfers():
                         if state == "completed":
                             _store_cover(username, full, local)
                         if state in ("completed", "failed", "cancelled"):
-                            _discard_preview(username, full, str(entry.get("id") or ""), local)
+                            _discard_preview(
+                                username, full, str(entry.get("id") or ""), local
+                            )
                         continue
                     if cover is None:
                         if state == "completed":
@@ -439,7 +460,8 @@ def transfers():
                         "speed": float(entry.get("averageSpeed") or 0),
                         "queue_position": entry.get("placeInQueue"),
                         "requested_at": entry.get("requestedAt") or "",
-                        "converting": state == "completed" and _converting(entry.get("localPath")),
+                        "converting": state == "completed"
+                        and _converting(entry.get("localPath")),
                     }
                 )
             if not files:
@@ -651,7 +673,11 @@ def fetch_cover(username, filename, size):
         raise SoulseekError("Invalid cover request", status=400)
     if _extension(_split_path(filename)[1]) not in IMAGE_TYPES:
         raise SoulseekError("Not an image", status=400)
-    if isinstance(size, bool) or not isinstance(size, int) or not 0 < size <= MAX_COVER_BYTES:
+    if (
+        isinstance(size, bool)
+        or not isinstance(size, int)
+        or not 0 < size <= MAX_COVER_BYTES
+    ):
         raise SoulseekError("Invalid cover size", status=400)
 
     key = cover_key(username, filename)
@@ -674,7 +700,9 @@ def fetch_cover(username, filename, size):
         _discard_preview(username, filename, str(transfer.get("id") or ""), local)
         return {"state": "ready" if stored else "failed", "key": key}
     if state in ("failed", "cancelled"):
-        _discard_preview(username, filename, str(transfer.get("id") or ""), transfer.get("localPath"))
+        _discard_preview(
+            username, filename, str(transfer.get("id") or ""), transfer.get("localPath")
+        )
         return {"state": "failed", "key": key}
     return {"state": "pending", "key": key}
 
@@ -684,18 +712,52 @@ def fetch_cover(username, filename, size):
 # ---------------------------------------------------------------------------
 DISCOVER_LIMIT = 24
 # Soulseek interests are free-form user tags; these popular ones are not music
-NON_MUSIC_INTERESTS = frozenset({
-    "linux", "open source", "free software", "computers", "programming", "piracy",
-    "people who share", "sharing", "preservation", "nicotine+", "soulseek", "trans rights",
-    "lgbtq+", "lgbt", "lgbtq", "politics", "art", "books", "movies", "films", "cats", "dogs",
-    "anime", "games", "video games", "gaming", "privacy", "freedom", "internet", "archiving",
-    "flac", "lossless", "mp3", "music", ":3",
-})
+NON_MUSIC_INTERESTS = frozenset(
+    {
+        "linux",
+        "open source",
+        "free software",
+        "computers",
+        "programming",
+        "piracy",
+        "people who share",
+        "sharing",
+        "preservation",
+        "nicotine+",
+        "soulseek",
+        "trans rights",
+        "lgbtq+",
+        "lgbt",
+        "lgbtq",
+        "politics",
+        "art",
+        "books",
+        "movies",
+        "films",
+        "cats",
+        "dogs",
+        "anime",
+        "games",
+        "video games",
+        "gaming",
+        "privacy",
+        "freedom",
+        "internet",
+        "archiving",
+        "flac",
+        "lossless",
+        "mp3",
+        "music",
+        ":3",
+    }
+)
 
 
 def _is_music_interest(name):
     lowered = name.casefold()
-    return lowered not in NON_MUSIC_INTERESTS and any(char.isalnum() for char in lowered)
+    return lowered not in NON_MUSIC_INTERESTS and any(
+        char.isalnum() for char in lowered
+    )
 
 
 def _recommendation_items(rows):
@@ -706,7 +768,14 @@ def _recommendation_items(rows):
         name = " ".join(str(row.get("item") or "").split())
         if not name or not _is_music_interest(name):
             continue
-        items.append({"kind": "interest", "title": name, "score": int(row.get("score") or 0), "query": name})
+        items.append(
+            {
+                "kind": "interest",
+                "title": name,
+                "score": int(row.get("score") or 0),
+                "query": name,
+            }
+        )
         if len(items) >= DISCOVER_LIMIT:
             break
     return items
@@ -719,31 +788,37 @@ def discover(row):
         for group in transfers():
             if group["state"] != "completed":
                 continue
-            items.append({
-                "kind": "download",
-                "title": group["title"],
-                "subtitle": group["username"],
-                "cover": group.get("cover"),
-                "query": group["title"],
-            })
+            items.append(
+                {
+                    "kind": "download",
+                    "title": group["title"],
+                    "subtitle": group["username"],
+                    "cover": group.get("cover"),
+                    "query": group["title"],
+                }
+            )
             if len(items) >= DISCOVER_LIMIT:
                 break
         return items
     if row == "global":
         return _recommendation_items(_request("GET", "/discover/recommendations"))
     if row == "personal":
-        return _recommendation_items(_request("GET", "/discover/recommendations/personal"))
+        return _recommendation_items(
+            _request("GET", "/discover/recommendations/personal")
+        )
     if row == "rooms":
         items = []
         for room in _request("GET", "/discover/rooms") or []:
             if not isinstance(room, dict) or not room.get("name"):
                 continue
-            items.append({
-                "kind": "room",
-                "title": str(room["name"]),
-                "users": int(room.get("userCount") or 0),
-                "query": str(room["name"]),
-            })
+            items.append(
+                {
+                    "kind": "room",
+                    "title": str(room["name"]),
+                    "users": int(room.get("userCount") or 0),
+                    "query": str(room["name"]),
+                }
+            )
             if len(items) >= DISCOVER_LIMIT:
                 break
         return items

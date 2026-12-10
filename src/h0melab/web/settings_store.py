@@ -201,10 +201,6 @@ def htv_enabled():
     return site_enabled("htv")
 
 
-
-
-
-
 def english_sub_disabled():
     return _flag("H0MELAB_DISABLE_ENGLISH_SUB")
 
@@ -718,19 +714,24 @@ def update_settings(data):
 
     if "seerr" in data:
         from .seerr import collect_settings
+
         collect_settings(data["seerr"], updates)
     if "fliks" in data:
         from .fliks import collect_settings
+
         collect_settings(data["fliks"], updates)
 
     if "plex" in data:
         from .plex import collect_settings
+
         collect_settings(data["plex"], updates)
     if "jellyfin" in data:
         from .jellyfin import collect_settings
+
         collect_settings(data["jellyfin"], updates)
     if "soulseek" in data:
         from .soulseek import collect_settings
+
         collect_settings(data["soulseek"], updates)
 
     # Persist first. If the disk is read-only/full, the API must not claim a

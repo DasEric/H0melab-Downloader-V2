@@ -155,7 +155,9 @@ def get_direct_links_from_moflixclick(embed_url):
     if usable:
         return tuple(usable)
     details = "; ".join(failures) if failures else "no HLS links in the player"
-    raise ValueError(f"MoflixClick has no playable HLS mirror ({details})") from last_error
+    raise ValueError(
+        f"MoflixClick has no playable HLS mirror ({details})"
+    ) from last_error
 
 
 def get_direct_link_from_moflixclick(embed_url):

@@ -185,23 +185,26 @@ def one_piece(monkeypatch, tmp_path):
     media_targets.save(movie_id, show_id, 0)
 
     def fetch(url, *args, **kwargs):
-        assert url.startswith(SERIES_URL), url
+        # The site serves the app's /anime/stream/ URLs without "/stream"
+        assert url.startswith(SERIES_URL.replace("/stream/", "/")), url
         title = (
-            '<div class="series-title"><h1><span>One Piece</span></h1><small>'
-            '<span itemprop="startDate"><a href="/animes/jahr/1999">1999</a></span>'
-            f'<span itemprop="endDate"><a href="/animes/jahr/{state["end_year"]}">'
-            f"{state['end_year']}</a></span></small></div>"
+            '<div class="series-hero"><h1 class="series-hero__title fw-bold">'
+            'One Piece</h1><p class="series-hero__meta"><a href="/jahr/1999">1999</a>'
+            f' – <a href="/jahr/{state["end_year"]}">{state["end_year"]}</a></p></div>'
+            '<nav class="mb-2" id="season-nav"></nav>'
         )
         rows = "".join(
-            '<tr itemtype="http://schema.org/Episode">'
-            f'<meta itemprop="episodeNumber" content="{number}">'
-            f'<a itemprop="url" href="/anime/stream/one-piece/staffel-1/episode-{number}">'
-            f"<strong>Folge {number}</strong><span>Episode {number}</span></a></tr>"
+            '<tr class="episode-row " onclick="window.location='
+            f"'/anime/one-piece/staffel-1/episode-{number}'\" >"
+            f'<td><strong class="d-block episode-title-ger">Folge {number}</strong>'
+            f'<span class="text-white-50 episode-title-eng">Episode {number}</span>'
+            "</td></tr>"
             for number in numbers
         )
         player = (
-            '<span class="episodeGermanTitle">Eine Folge</span>'
-            '<li data-lang-key="1"><a href="/redirect/1"><h4>VOE</h4></a></li>'
+            '<span class="episode-title__main">Eine Folge</span>'
+            '<button type="button" class="hb-host-item" data-play-url="/r?t=1"'
+            ' data-provider-name="VOE" data-language-id="1"></button>'
         )
         return SimpleNamespace(
             text=title + rows + player, raise_for_status=lambda: None

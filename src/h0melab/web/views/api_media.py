@@ -349,9 +349,15 @@ def _single_page_seasons(provider, url):
             return ZDFCollection(url).season_rows()
     if provider.name in ("ZDF", "DMAX"):
         episode = provider.episode_cls(url=url)
-        return [{"url": url, "season_number": episode.season_number,
-                 "episode_count": 1, "are_movies": episode.is_movie,
-                 "label": "Video" if episode.season_number is None else ""}]
+        return [
+            {
+                "url": url,
+                "season_number": episode.season_number,
+                "episode_count": 1,
+                "are_movies": episode.is_movie,
+                "label": "Video" if episode.season_number is None else "",
+            }
+        ]
     if provider.name == "MegaKino":
         episode = provider.episode_cls(url=url)
         if episode.is_series:
@@ -465,10 +471,17 @@ def _single_page_episodes(provider, url):
 
     if provider.name in ("ZDF", "DMAX"):
         video_library.remember(url, episode.video_identity)
-        return [{"url": url, "season_number": episode.season_number,
-                 "episode_number": episode.episode_number, "title_de": episode.title,
-                 "title_en": episode.title, "downloaded": False,
-                 "available_languages": media.language_labels(episode.provider_data)}]
+        return [
+            {
+                "url": url,
+                "season_number": episode.season_number,
+                "episode_number": episode.episode_number,
+                "title_de": episode.title,
+                "title_en": episode.title,
+                "downloaded": False,
+                "available_languages": media.language_labels(episode.provider_data),
+            }
+        ]
 
     if provider.name == "MegaKino" and episode.is_series:
         entries = _numbered_serials(episode)
@@ -632,9 +645,7 @@ def _season_episodes(provider, url, series_url):
             variants = dict.fromkeys([*languages, *paths.LANG_FOLDERS, "Japanese"])
             extension = getattr(episode, "_file_extension", "mkv")
             on_disk = any(
-                media_files.typed_video_exists(
-                    typed_root, identity, extension, variant
-                )
+                media_files.typed_video_exists(typed_root, identity, extension, variant)
                 for variant in variants
             )
         results.append(
@@ -742,8 +753,6 @@ def providers():
     except Exception as exc:
         logger.exception("Providers fetch failed")
         return jsonify({"error": str(exc)}), 500
-
-
 
 
 # ---------------------------------------------------------------------------

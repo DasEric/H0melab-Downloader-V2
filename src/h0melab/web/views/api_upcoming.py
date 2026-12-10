@@ -1,4 +1,5 @@
 """Availability watchlist JSON endpoints."""
+
 from sqlite3 import IntegrityError
 
 from flask import jsonify, request

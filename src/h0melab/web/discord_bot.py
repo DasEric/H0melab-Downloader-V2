@@ -3,6 +3,7 @@
 Old slash commands are removed on connection; historical queued jobs can still
 send completion DMs. Notification failures never interrupt download processing.
 """
+
 import asyncio
 import os
 import re
@@ -14,12 +15,20 @@ logger = get_logger(__name__)
 try:
     import discord
     from discord import app_commands
+
     DISCORD_AVAILABLE = True
 except Exception:
     DISCORD_AVAILABLE = False
 
-_state = {"thread": None, "loop": None, "client": None, "running": False,
-          "error": None, "user": None, "config": None}
+_state = {
+    "thread": None,
+    "loop": None,
+    "client": None,
+    "running": False,
+    "error": None,
+    "user": None,
+    "config": None,
+}
 _lock = threading.Lock()
 
 
@@ -29,14 +38,20 @@ def read_config():
         "token": os.environ.get("H0MELAB_DISCORD_TOKEN", "").strip(),
         "guild_id": os.environ.get("H0MELAB_DISCORD_GUILD_ID", "").strip(),
         "language": os.environ.get("H0MELAB_DISCORD_LANGUAGE", "en").strip().lower(),
-        "announce_channel_id": os.environ.get("H0MELAB_DISCORD_ANNOUNCE_CHANNEL_ID", "").strip(),
+        "announce_channel_id": os.environ.get(
+            "H0MELAB_DISCORD_ANNOUNCE_CHANNEL_ID", ""
+        ).strip(),
     }
 
 
 def get_status():
     with _lock:
-        return {"available": DISCORD_AVAILABLE, "running": _state["running"],
-                "error": _state["error"], "user": _state["user"]}
+        return {
+            "available": DISCORD_AVAILABLE,
+            "running": _state["running"],
+            "error": _state["error"],
+            "user": _state["user"],
+        }
 
 
 def _text(value, limit=400):
@@ -76,7 +91,9 @@ async def _event(client, config, title, event):
         channel_id = config.get("announce_channel_id")
         if not channel_id:
             return
-        channel = client.get_channel(int(channel_id)) or await client.fetch_channel(int(channel_id))
+        channel = client.get_channel(int(channel_id)) or await client.fetch_channel(
+            int(channel_id)
+        )
         await channel.send(
             content=f"Seerr: {_text(title)} - {_text(event, 200)}",
             allowed_mentions=discord.AllowedMentions.none(),
@@ -87,15 +104,21 @@ async def _event(client, config, title, event):
 
 def notify_completed(title, media_type, language, discord_user_id):
     """Preserve completion notices for historical jobs, without accepting requests."""
-    return _schedule(lambda client, config: _announce(
-        client, config, title, media_type, language, discord_user_id))
+    return _schedule(
+        lambda client, config: _announce(
+            client, config, title, media_type, language, discord_user_id
+        )
+    )
 
 
 async def _announce(client, config, title, media_type, language, user_id):
     german = config.get("language") == "de"
     title, language = _text(title), _text(language, 80)
-    message = (f"{title} ({language}) ist fertig heruntergeladen und jetzt verfuegbar."
-               if german else f"{title} ({language}) has finished downloading and is now available.")
+    message = (
+        f"{title} ({language}) ist fertig heruntergeladen und jetzt verfuegbar."
+        if german
+        else f"{title} ({language}) has finished downloading and is now available."
+    )
     if user_id:
         try:
             user = await client.fetch_user(int(user_id))
@@ -106,15 +129,21 @@ async def _announce(client, config, title, media_type, language, user_id):
     if not channel_id:
         return
     try:
-        channel = client.get_channel(int(channel_id)) or await client.fetch_channel(int(channel_id))
-        await channel.send(content=message, allowed_mentions=discord.AllowedMentions.none())
+        channel = client.get_channel(int(channel_id)) or await client.fetch_channel(
+            int(channel_id)
+        )
+        await channel.send(
+            content=message, allowed_mentions=discord.AllowedMentions.none()
+        )
     except Exception:
         logger.info("Discord: completion announcement failed")
 
 
 def _build_client(config):
-    client = discord.Client(intents=discord.Intents.default(),
-                            allowed_mentions=discord.AllowedMentions.none())
+    client = discord.Client(
+        intents=discord.Intents.default(),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
     # An empty tree replaces old request commands on Discord itself.
     client.h0melab_tree = app_commands.CommandTree(client)
     client.h0melab_guild_id = config["guild_id"]

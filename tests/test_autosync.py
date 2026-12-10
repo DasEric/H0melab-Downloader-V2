@@ -155,13 +155,22 @@ def test_aniworld_language_flags_are_read_per_episode():
     series = AniworldSeries(AW)
     season = AniworldSeason(f"{AW}/staffel-1", series=series)
     season._AniworldSeason__html = """
-      <tr itemtype="http://schema.org/Episode">
-        <td><a href="/anime/stream/naruto/staffel-1/episode-1">Episode 1</a></td>
-        <td><img src="/public/img/german.svg"><img src="/public/img/japanese-english.svg"></td>
+      <tr class="episode-row " onclick="window.location='/anime/naruto/staffel-1/episode-1'" >
+        <td class="text-end episode-language-cell"> <span class="lang-chips">
+          <span class="lang-chip lang-chip--dub"> <svg title="Deutsch">
+            <use href="#icon-flag-german"></use> </svg>
+            <span class="lang-chip__txt">DUB</span> </span>
+          <span class="lang-chip lang-chip--sub"> <svg title="Englisch">
+            <use href="#icon-flag-english"></use> </svg>
+            <span class="lang-chip__txt">SUB</span> </span>
+        </span> </td>
       </tr>
-      <tr itemtype="http://schema.org/Episode">
-        <td><a href="/anime/stream/naruto/staffel-1/episode-2">Episode 2</a></td>
-        <td><img src="/public/img/english.svg"></td>
+      <tr class="episode-row " onclick="window.location='/anime/naruto/staffel-1/episode-2'" >
+        <td class="text-end episode-language-cell"> <span class="lang-chips">
+          <span class="lang-chip lang-chip--dub"> <svg title="Englisch">
+            <use href="#icon-flag-english"></use> </svg>
+            <span class="lang-chip__txt">DUB</span> </span>
+        </span> </td>
       </tr>
     """
     assert season.episode_languages == {

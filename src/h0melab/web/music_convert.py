@@ -30,17 +30,42 @@ KEYS = {
 BITRATES = ("128k", "192k", "256k", "320k", "V0")
 DEFAULT_BITRATE = "320k"
 # Lossy and lossless formats ffmpeg can read; MP3 itself is left alone
-AUDIO_EXTENSIONS = frozenset({
-    ".flac", ".wav", ".aif", ".aiff", ".alac", ".ape", ".wv", ".m4a", ".mp4", ".aac",
-    ".ogg", ".oga", ".opus", ".wma", ".dsf", ".dff", ".mpc", ".tta",
-})
+AUDIO_EXTENSIONS = frozenset(
+    {
+        ".flac",
+        ".wav",
+        ".aif",
+        ".aiff",
+        ".alac",
+        ".ape",
+        ".wv",
+        ".m4a",
+        ".mp4",
+        ".aac",
+        ".ogg",
+        ".oga",
+        ".opus",
+        ".wma",
+        ".dsf",
+        ".dff",
+        ".mpc",
+        ".tta",
+    }
+)
 SCAN_SECONDS = 10
 # Earlier versions saved downloads as " (1)", " (2)" … without a name or extension
 _NAMELESS = re.compile(r"^\s*\(\d+\)$")
 _TIMEOUT = 30 * 60
 # Characters Jellyfin, Windows and SMB shares cannot take in names
 _UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
+_RESERVED = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{n}" for n in range(1, 10)),
+    *(f"LPT{n}" for n in range(1, 10)),
+}
 
 _lock = threading.Lock()
 _converting: set[str] = set()
@@ -63,8 +88,12 @@ def bitrate():
 
 
 def settings():
-    return {"convert_mp3": enabled(), "mp3_bitrate": bitrate(), "ffmpeg_found": bool(_ffmpeg()),
-            "jellyfin_layout": organize_enabled()}
+    return {
+        "convert_mp3": enabled(),
+        "mp3_bitrate": bitrate(),
+        "ffmpeg_found": bool(_ffmpeg()),
+        "jellyfin_layout": organize_enabled(),
+    }
 
 
 def collect_settings(payload, updates):
@@ -95,20 +124,53 @@ def _ffmpeg():
 
 def _command(ffmpeg, source, target, *, with_cover):
     quality = ["-q:a", "0"] if bitrate() == "V0" else ["-b:a", bitrate()]
-    command = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i", str(source),
-               "-map", "0:a:0"]
+    command = [
+        ffmpeg,
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(source),
+        "-map",
+        "0:a:0",
+    ]
     if with_cover:
         # Keep the embedded album art (FLAC/M4A pictures are image streams)
-        command += ["-map", "0:v:0?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
-    command += ["-c:a", "libmp3lame", *quality, "-map_metadata", "0", "-id3v2_version", "3",
-                "-f", "mp3", str(target)]
+        command += [
+            "-map",
+            "0:v:0?",
+            "-c:v",
+            "copy",
+            "-disposition:v:0",
+            "attached_pic",
+        ]
+    command += [
+        "-c:a",
+        "libmp3lame",
+        *quality,
+        "-map_metadata",
+        "0",
+        "-id3v2_version",
+        "3",
+        "-f",
+        "mp3",
+        str(target),
+    ]
     return command
 
 
 def _run(command):
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    return subprocess.run(command, capture_output=True, text=True, timeout=_TIMEOUT,
-                          check=False, creationflags=flags)
+    return subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+        check=False,
+        creationflags=flags,
+    )
 
 
 def convert(source):
@@ -116,7 +178,9 @@ def convert(source):
     source = Path(source)
     ffmpeg = _ffmpeg()
     if ffmpeg is None:
-        logger.warning("ffmpeg is missing, Soulseek downloads stay in their original format")
+        logger.warning(
+            "ffmpeg is missing, Soulseek downloads stay in their original format"
+        )
         return None
     target = source.with_suffix(".mp3")
     if target.exists():
@@ -128,8 +192,15 @@ def convert(source):
         if result.returncode != 0:
             # Some cover streams cannot go into ID3; the audio matters most
             result = _run(_command(ffmpeg, source, partial, with_cover=False))
-        if result.returncode != 0 or not partial.is_file() or partial.stat().st_size == 0:
-            raise RuntimeError((result.stderr or "").strip()[-300:] or f"ffmpeg exited with {result.returncode}")
+        if (
+            result.returncode != 0
+            or not partial.is_file()
+            or partial.stat().st_size == 0
+        ):
+            raise RuntimeError(
+                (result.stderr or "").strip()[-300:]
+                or f"ffmpeg exited with {result.returncode}"
+            )
         os.replace(partial, target)
         source.unlink()
     except Exception:
@@ -146,7 +217,11 @@ def remote_name(remote_path):
 
 
 def _remote_parts(remote_path):
-    return [part.strip() for part in str(remote_path or "").replace("\\", "/").split("/") if part.strip()]
+    return [
+        part.strip()
+        for part in str(remote_path or "").replace("\\", "/").split("/")
+        if part.strip()
+    ]
 
 
 def _free_path(target):
@@ -187,8 +262,18 @@ def _probe(path):
     ffprobe = shutil.which("ffprobe")
     if ffprobe is None:
         return {}
-    result = _run([ffprobe, "-v", "error", "-show_entries", "format_tags:stream_tags",
-                   "-of", "json", str(path)])
+    result = _run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "format_tags:stream_tags",
+            "-of",
+            "json",
+            str(path),
+        ]
+    )
     if result.returncode != 0:
         return {}
     try:
@@ -215,12 +300,24 @@ def album_folder(remote_path, tags):
     """Where an album belongs, from its tags, else from the remote folders."""
     from . import soulseek
 
-    folders = [part for part in _remote_parts(remote_path)[:-1]
-               if not part.startswith("@@") and not re.fullmatch(r"[A-Za-z]:", part)]
-    artist = (tags.get("album_artist") or tags.get("albumartist") or tags.get("album artist")
-              or tags.get("artist") or (folders[-2] if len(folders) >= 2 else ""))
+    folders = [
+        part
+        for part in _remote_parts(remote_path)[:-1]
+        if not part.startswith("@@") and not re.fullmatch(r"[A-Za-z]:", part)
+    ]
+    artist = (
+        tags.get("album_artist")
+        or tags.get("albumartist")
+        or tags.get("album artist")
+        or tags.get("artist")
+        or (folders[-2] if len(folders) >= 2 else "")
+    )
     album = tags.get("album") or (folders[-1] if folders else "")
-    return soulseek.music_path() / _safe(artist, "Unbekannter Künstler") / _safe(album, "Unbekanntes Album")
+    return (
+        soulseek.music_path()
+        / _safe(artist, "Unbekannter Künstler")
+        / _safe(album, "Unbekanntes Album")
+    )
 
 
 def _move(source, folder, name=None):
@@ -235,7 +332,11 @@ def _tidy(folder):
     from . import soulseek
 
     try:
-        if folder.resolve() != soulseek.music_path().resolve() and folder.is_dir() and not any(folder.iterdir()):
+        if (
+            folder.resolve() != soulseek.music_path().resolve()
+            and folder.is_dir()
+            and not any(folder.iterdir())
+        ):
             folder.rmdir()
     except OSError:
         pass
@@ -372,7 +473,9 @@ def convert_finished():
                     with _lock:
                         _unscanned.add(key)
             except OSError as exc:
-                logger.warning("could not sort %s into the music library: %s", directory, exc)
+                logger.warning(
+                    "could not sort %s into the music library: %s", directory, exc
+                )
         with _lock:
             if busy or key not in _unscanned:
                 continue

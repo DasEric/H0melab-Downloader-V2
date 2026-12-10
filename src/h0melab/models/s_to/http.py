@@ -176,9 +176,7 @@ def sto_browser_candidates(url):
         STO_DOMAINS[(start_idx + offset) % len(STO_DOMAINS)]
         for offset in range(len(STO_DOMAINS))
     ]
-    return tuple(
-        _HOST_RE.sub(r"\1" + host, str(url), count=1) for host in ordered
-    )
+    return tuple(_HOST_RE.sub(r"\1" + host, str(url), count=1) for host in ordered)
 
 
 def sto_browser_redirect(redirect_url, opened_url):

@@ -123,7 +123,10 @@ def parse_payload(data):
     for item in extra:
         if not isinstance(item, dict):
             raise SeerrValidationError("extra entries must be objects")
-        if item.get("name") in ("Requested Seasons", "Seasons") and item.get("value") is not None:
+        if (
+            item.get("name") in ("Requested Seasons", "Seasons")
+            and item.get("value") is not None
+        ):
             season_values.append(item["value"])
 
     def numbers(raw):

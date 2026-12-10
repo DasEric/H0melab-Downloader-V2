@@ -101,16 +101,27 @@ def _queue_item(item, hit):
     if item.get("media_type", "movie") == "tv":
         episodes = _series_episodes(hit["url"], item["language"])
         if not episodes:
-            return None, "Exact series found, but no new episodes are available in the selected language"
+            return (
+                None,
+                "Exact series found, but no new episodes are available in the selected language",
+            )
         provider = _usable_provider(episodes[0], item["language"], preferred)
     else:
         episodes = [hit["url"]]
         provider = _usable_provider(hit["url"], item["language"], preferred)
     if not provider:
-        return None, "Exact title found, but no usable provider exists for the selected language"
+        return (
+            None,
+            "Exact title found, but no usable provider exists for the selected language",
+        )
     queue_id = db.add_to_queue(
-        item["title"], hit["url"], episodes, item["language"], provider,
-        custom_path_id=item["custom_path_id"], source="upcoming",
+        item["title"],
+        hit["url"],
+        episodes,
+        item["language"],
+        provider,
+        custom_path_id=item["custom_path_id"],
+        source="upcoming",
     )
     return queue_id, "Unique exact match queued"
 
@@ -131,26 +142,35 @@ def run_cycle():
                 hit = _exact_hit(item)
                 if not hit:
                     db.update_upcoming_movie(
-                        item["id"], status="waiting", last_checked_at=now,
+                        item["id"],
+                        status="waiting",
+                        last_checked_at=now,
                         last_message="No unique exact match yet",
                     )
                     continue
                 queue_id, message = _queue_item(item, hit)
                 db.update_upcoming_movie(
-                    item["id"], status="queued" if queue_id else "waiting",
-                    matched_url=hit["url"], queue_id=queue_id,
-                    last_checked_at=now, last_message=message,
+                    item["id"],
+                    status="queued" if queue_id else "waiting",
+                    matched_url=hit["url"],
+                    queue_id=queue_id,
+                    last_checked_at=now,
+                    last_message=message,
                 )
             except Exception as exc:
                 logger.warning("Upcoming check failed for item %s: %s", item["id"], exc)
                 db.update_upcoming_movie(
-                    item["id"], status="error", last_checked_at=now,
+                    item["id"],
+                    status="error",
+                    last_checked_at=now,
                     last_message=str(exc)[:500],
                 )
         db.upcoming_state_set("last_run", now)
         db.upcoming_state_set(
             "next_run",
-            (now_dt + settings_store.upcoming_interval()).replace(microsecond=0).isoformat(),
+            (now_dt + settings_store.upcoming_interval())
+            .replace(microsecond=0)
+            .isoformat(),
         )
         return True
     finally:
@@ -158,7 +178,9 @@ def run_cycle():
 
 
 def run_async():
-    threading.Thread(target=run_cycle, name="h0melab-upcoming-manual", daemon=True).start()
+    threading.Thread(
+        target=run_cycle, name="h0melab-upcoming-manual", daemon=True
+    ).start()
 
 
 def next_run_at():
@@ -169,7 +191,11 @@ def next_run_at():
         parsed = datetime.fromisoformat(last)
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=UTC)
-        return (parsed + settings_store.upcoming_interval()).replace(microsecond=0).isoformat()
+        return (
+            (parsed + settings_store.upcoming_interval())
+            .replace(microsecond=0)
+            .isoformat()
+        )
     except (TypeError, ValueError):
         return db.upcoming_state_get("next_run")
 
@@ -191,7 +217,10 @@ def ensure_started():
                         parsed = datetime.fromisoformat(last)
                         if parsed.tzinfo is None:
                             parsed = parsed.replace(tzinfo=UTC)
-                        due = datetime.now(UTC) - parsed >= settings_store.upcoming_interval()
+                        due = (
+                            datetime.now(UTC) - parsed
+                            >= settings_store.upcoming_interval()
+                        )
                     except (TypeError, ValueError):
                         pass
                 if due:

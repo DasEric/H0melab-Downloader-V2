@@ -214,7 +214,9 @@ def _caption_track(caption, base_url, headers):
             or caption.get("countryCode")
             or caption.get("label")
         )
-        title = caption.get("label") or caption.get("name") or caption.get("title") or ""
+        title = (
+            caption.get("label") or caption.get("name") or caption.get("title") or ""
+        )
         subtitle_format = caption.get("format") or caption.get("type") or ""
     else:
         return None

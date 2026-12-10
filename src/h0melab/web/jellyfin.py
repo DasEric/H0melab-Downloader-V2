@@ -11,7 +11,13 @@ from ..logger import get_logger
 logger = get_logger(__name__)
 KEYS = {
     name: "H0MELAB_JELLYFIN_" + name.upper()
-    for name in ("url", "api_key", "movie_library_id", "series_library_id", "music_library_id")
+    for name in (
+        "url",
+        "api_key",
+        "movie_library_id",
+        "series_library_id",
+        "music_library_id",
+    )
 }
 
 
@@ -81,7 +87,9 @@ def _auth_headers(token):
 
 def refresh(media_type):
     """Queue only the configured typed library; never refresh all libraries."""
-    kind = {"movie": "movie", "tv": "series", "series": "series", "music": "music"}.get(media_type)
+    kind = {"movie": "movie", "tv": "series", "series": "series", "music": "music"}.get(
+        media_type
+    )
     if not kind:
         return False
     try:

@@ -506,9 +506,7 @@ class _ProgressTracker:
     def complete(self, segment):
         with self._lock:
             self.done += 1
-            self._done_work += (
-                segment.duration if self._use_duration else 1.0
-            )
+            self._done_work += segment.duration if self._use_duration else 1.0
         self._publish(force=True)
 
     def restore(self, segments):
@@ -516,9 +514,7 @@ class _ProgressTracker:
         with self._lock:
             for segment in segments:
                 self.done += 1
-                self._done_work += (
-                    segment.duration if self._use_duration else 1.0
-                )
+                self._done_work += segment.duration if self._use_duration else 1.0
         self._publish(force=True)
 
     def finish(self):
@@ -546,9 +542,7 @@ class _ProgressTracker:
             )
 
         if sys.stderr.isatty():
-            self._common._print_cli_progress(
-                percent, counter, bandwidth, self.label
-            )
+            self._common._print_cli_progress(percent, counter, bandwidth, self.label)
 
 
 # -----------------------------------------------------------------------------
@@ -787,7 +781,12 @@ def download_hls_parallel(
         if audio_media:
             written.append(
                 _download_playlist(
-                    audio_media, headers, temp_prefix, ".hls_audio", tracker, concurrency
+                    audio_media,
+                    headers,
+                    temp_prefix,
+                    ".hls_audio",
+                    tracker,
+                    concurrency,
                 )
             )
 

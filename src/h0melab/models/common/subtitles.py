@@ -18,10 +18,7 @@ def normalize_subtitle_language(value):
     text = str(value or "").strip().lower().replace("_", "-")
     if text in ("", "none", "off", "no", "false"):
         return "none"
-    if (
-        text in _GERMAN_CODES
-        or text.startswith(("de-", "deutsch", "german"))
-    ):
+    if text in _GERMAN_CODES or text.startswith(("de-", "deutsch", "german")):
         return "deu"
     return text
 
@@ -55,7 +52,9 @@ class MediaAsset:
 
     def subtitle(self, language):
         wanted = normalize_subtitle_language(language)
-        return next((track for track in self.subtitles if track.language == wanted), None)
+        return next(
+            (track for track in self.subtitles if track.language == wanted), None
+        )
 
 
 def download_subtitle(track, output_path, timeout=30):

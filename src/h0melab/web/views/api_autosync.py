@@ -153,7 +153,11 @@ def update_series(series_id):
         item = db.get_autosync_series_item(series_id)
         value = value.strip().lower()
         if value != "none" and item and item.get("site") != "sto":
-            return jsonify({"error": "Soft subtitles are currently supported only for SerienStream."}), 400
+            return jsonify(
+                {
+                    "error": "Soft subtitles are currently supported only for SerienStream."
+                }
+            ), 400
         values["subtitle_language"] = value
     if not values:
         return jsonify({"error": "No supported changes supplied."}), 400

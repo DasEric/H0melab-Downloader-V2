@@ -24,4 +24,3 @@ def media_targets_save():
         )
     except (ValueError, OSError) as exc:
         return jsonify({"error": str(exc)}), 409
-

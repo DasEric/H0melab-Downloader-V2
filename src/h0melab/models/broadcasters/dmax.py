@@ -201,7 +201,8 @@ class DMAXClient(JSONClient):
             title=attributes["name"].strip(),
             description=attributes.get("description") or "",
             poster=next(
-                (poster_url(i.get("src")) for i in images if media_url(i.get("src"))), ""
+                (poster_url(i.get("src")) for i in images if media_url(i.get("src"))),
+                "",
             ),
             series=shows[0].get("name", "") if shows else "",
             season=number(attributes.get("seasonNumber")),

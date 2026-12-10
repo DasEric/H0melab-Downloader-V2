@@ -20,7 +20,7 @@ def test_search_exception_does_not_leak_and_is_not_empty_success(monkeypatch, ca
     assert "Example" not in caplog.text
 
 
-@pytest.mark.parametrize("failure", ["timeout", "http", "json"])
+@pytest.mark.parametrize("failure", ["timeout", "http"])
 def test_aniworld_failure_is_bounded_and_not_empty_success(monkeypatch, failure):
     from h0melab import search
 
@@ -31,24 +31,26 @@ def test_aniworld_failure_is_bounded_and_not_empty_success(monkeypatch, failure)
             if failure == "http":
                 raise RuntimeError("503 signed-token")
 
-        def json(self):
-            if failure == "json":
-                raise ValueError("invalid JSON")
-            pytest.fail("Failed HTTP response must not be decoded")
+        @property
+        def text(self):
+            pytest.fail("Failed HTTP response must not be parsed")
 
-    def post(url, **kwargs):
+    def get(url, **kwargs):
         calls.append((url, kwargs))
         if failure == "timeout":
             raise TimeoutError("signed-token")
         return Response()
 
-    monkeypatch.setattr(search.GLOBAL_SESSION, "post", post)
+    monkeypatch.setattr(search.GLOBAL_SESSION, "get", get)
     monkeypatch.setitem(sitesearch.SITE_SEARCH, "aniworld", search.query)
     result = sitesearch.search("aniworld", "Example")
     assert result == [] and result.error
     assert "signed-token" not in result.error
     assert calls == [
-        (search.SEARCH_URL, {"data": {"keyword": "Example"}, "timeout": 15})
+        (
+            search.SEARCH_URL,
+            {"params": {"term": "Example", "type": "shows"}, "timeout": 15},
+        )
     ]
 
 
@@ -60,9 +62,10 @@ def test_aniworld_valid_empty_response_remains_success(monkeypatch):
     checked = []
     monkeypatch.setattr(
         search.GLOBAL_SESSION,
-        "post",
+        "get",
         lambda *a, **kw: SimpleNamespace(
-            raise_for_status=lambda: checked.append(True), json=list
+            raise_for_status=lambda: checked.append(True),
+            text="<html><p>Keine Treffer</p></html>",
         ),
     )
     monkeypatch.setitem(sitesearch.SITE_SEARCH, "aniworld", search.query)
@@ -111,7 +114,9 @@ def test_aniworld_detail_failure_is_not_cached(monkeypatch, kind, suffix, failur
         _ = model._html
     assert model._html == "<html>verified response</html>"
     assert model._html == "<html>verified response</html>"
-    assert calls == [(url, {"timeout": 15})] * 2
+    # The site serves the app's /anime/stream/ URLs without "/stream"
+    page = "https://aniworld.to/anime/example" + suffix
+    assert calls == [(page, {"timeout": 15})] * 2
     assert len(checked) == (2 if failure == "http" else 1)
 
 

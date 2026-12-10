@@ -74,13 +74,23 @@ class Service:
     def build_settings(self):
         cfg = self.config
         os.makedirs(cfg["download_dir"], exist_ok=True)
-        shares = [SharedDirectorySettingEntry(path=path) for path in cfg.get("shared_dirs", []) if os.path.isdir(path)]
+        shares = [
+            SharedDirectorySettingEntry(path=path)
+            for path in cfg.get("shared_dirs", [])
+            if os.path.isdir(path)
+        ]
         settings = Settings(
-            credentials=CredentialsSettings(username=cfg["username"], password=cfg["password"]),
-            shares=SharesSettings(scan_on_start=True, download=cfg["download_dir"], directories=shares),
+            credentials=CredentialsSettings(
+                username=cfg["username"], password=cfg["password"]
+            ),
+            shares=SharesSettings(
+                scan_on_start=True, download=cfg["download_dir"], directories=shares
+            ),
         )
         settings.network.listening.port = int(cfg.get("listen_port", 60000))
-        settings.network.listening.obfuscated_port = int(cfg.get("listen_port", 60000)) + 1
+        settings.network.listening.obfuscated_port = (
+            int(cfg.get("listen_port", 60000)) + 1
+        )
         settings.network.upnp.enabled = bool(cfg.get("upnp", True))
         # aioslsk reconnects and logs back in by itself after short drops
         settings.network.server.reconnect.auto = True
@@ -110,7 +120,9 @@ class Service:
                 # folder like the remote side has it; the order matters, without
                 # the default strategy the name stays empty and only " (1)" is left
                 self.client.shares.naming_strategies = [
-                    DefaultNamingStrategy(), KeepDirectoryStrategy(), NumberDuplicateStrategy(),
+                    DefaultNamingStrategy(),
+                    KeepDirectoryStrategy(),
+                    NumberDuplicateStrategy(),
                 ]
                 self.state = "Connecting"
                 await self.client.start()
@@ -137,7 +149,10 @@ class Service:
 
     @property
     def logged_in(self):
-        return self.client is not None and getattr(self.client, "session", None) is not None
+        return (
+            self.client is not None
+            and getattr(self.client, "session", None) is not None
+        )
 
     async def wait_until_disconnected(self):
         """Watch the session; only rebuild the client if it stays gone.
@@ -157,11 +172,15 @@ class Service:
                 self.error = ""
                 continue
             if lost_since is None:
-                log.warning("lost the Soulseek session, waiting for the automatic reconnect")
+                log.warning(
+                    "lost the Soulseek session, waiting for the automatic reconnect"
+                )
                 lost_since = time.monotonic()
                 self.state = "Connecting"
             if time.monotonic() - lost_since > LOST_SESSION_SECONDS:
-                raise ConnectionError("the Soulseek server connection did not come back")
+                raise ConnectionError(
+                    "the Soulseek server connection did not come back"
+                )
 
     def cleanup_searches(self):
         now = time.monotonic()
@@ -185,7 +204,9 @@ class Service:
         key = id(transfer)
         if key not in self.transfer_ids:
             self.transfer_ids[key] = str(uuid.uuid4())
-            self.requested_at.setdefault(key, datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"))
+            self.requested_at.setdefault(
+                key, datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
+            )
         return self.transfer_ids[key]
 
     @staticmethod
@@ -234,7 +255,10 @@ class Service:
 
     def find_download(self, username, transfer_id):
         for transfer in self.downloads():
-            if transfer.username == username and self.transfer_id(transfer) == transfer_id:
+            if (
+                transfer.username == username
+                and self.transfer_id(transfer) == transfer_id
+            ):
                 return transfer
         return None
 
@@ -244,7 +268,9 @@ class Service:
             if username is not None and transfer.username != username:
                 continue
             directory = transfer.remote_path.replace("/", "\\").rpartition("\\")[0]
-            users.setdefault(transfer.username, {}).setdefault(directory, []).append(self.transfer_json(transfer))
+            users.setdefault(transfer.username, {}).setdefault(directory, []).append(
+                self.transfer_json(transfer)
+            )
         return [
             {
                 "username": user,
@@ -268,15 +294,29 @@ class Service:
 
     async def recommendations(self, personal):
         self.require_session()
-        command = GetRecommendationsCommand() if personal else GetGlobalRecommendationsCommand()
+        command = (
+            GetRecommendationsCommand()
+            if personal
+            else GetGlobalRecommendationsCommand()
+        )
         liked, _ = await self.client.execute(command, response=True, timeout=15)
         items = sorted(liked or [], key=lambda rec: rec.score, reverse=True)
-        return [{"item": rec.recommendation, "score": rec.score} for rec in items if rec.recommendation]
+        return [
+            {"item": rec.recommendation, "score": rec.score}
+            for rec in items
+            if rec.recommendation
+        ]
 
     async def rooms(self):
         self.require_session()
-        rooms = await self.client.execute(GetRoomListCommand(), response=True, timeout=15)
-        rows = [{"name": room.name, "userCount": room.user_count} for room in rooms or [] if not room.private]
+        rooms = await self.client.execute(
+            GetRoomListCommand(), response=True, timeout=15
+        )
+        rows = [
+            {"name": room.name, "userCount": room.user_count}
+            for room in rooms or []
+            if not room.private
+        ]
         rows.sort(key=lambda row: row["userCount"], reverse=True)
         return rows
 
@@ -299,14 +339,16 @@ def build_app(service, token):
 
     @routes.get("/api/v0/server")
     async def server(_request):
-        return json_body({
-            "state": service.state,
-            "isConnected": service.state.startswith("Connected"),
-            "isLoggedIn": service.logged_in,
-            "username": service.config["username"],
-            "version": package_version("aioslsk"),
-            "error": service.error,
-        })
+        return json_body(
+            {
+                "state": service.state,
+                "isConnected": service.state.startswith("Connected"),
+                "isLoggedIn": service.logged_in,
+                "username": service.config["username"],
+                "version": package_version("aioslsk"),
+                "error": service.error,
+            }
+        )
 
     @routes.post("/api/v0/searches")
     async def start_search(request):
@@ -323,18 +365,22 @@ def build_app(service, token):
     def get_search(request):
         entry = service.searches.get(request.match_info["search_id"])
         if entry is None:
-            raise web.HTTPNotFound(text='{"error": "unknown search"}', content_type="application/json")
+            raise web.HTTPNotFound(
+                text='{"error": "unknown search"}', content_type="application/json"
+            )
         return entry
 
     @routes.get("/api/v0/searches/{search_id}")
     async def search_state(request):
         search, started, text = get_search(request)
-        return json_body({
-            "searchText": text,
-            "isComplete": time.monotonic() - started >= SEARCH_SECONDS,
-            "responseCount": len(search.results),
-            "fileCount": sum(len(result.shared_items) for result in search.results),
-        })
+        return json_body(
+            {
+                "searchText": text,
+                "isComplete": time.monotonic() - started >= SEARCH_SECONDS,
+                "responseCount": len(search.results),
+                "fileCount": sum(len(result.shared_items) for result in search.results),
+            }
+        )
 
     @routes.get("/api/v0/searches/{search_id}/responses")
     async def search_responses(request):
@@ -344,22 +390,26 @@ def build_app(service, token):
             files = []
             for item in result.shared_items:
                 attrs = item.get_attribute_map()
-                files.append({
-                    "filename": item.filename,
-                    "size": item.filesize,
-                    "extension": item.extension,
-                    "bitRate": attrs.get(AttributeKey.BITRATE),
-                    "length": attrs.get(AttributeKey.DURATION),
-                    "sampleRate": attrs.get(AttributeKey.SAMPLE_RATE),
-                    "bitDepth": attrs.get(AttributeKey.BIT_DEPTH),
-                })
-            rows.append({
-                "username": result.username,
-                "hasFreeUploadSlot": bool(result.has_free_slots),
-                "uploadSpeed": result.avg_speed,
-                "queueLength": result.queue_size,
-                "files": files,
-            })
+                files.append(
+                    {
+                        "filename": item.filename,
+                        "size": item.filesize,
+                        "extension": item.extension,
+                        "bitRate": attrs.get(AttributeKey.BITRATE),
+                        "length": attrs.get(AttributeKey.DURATION),
+                        "sampleRate": attrs.get(AttributeKey.SAMPLE_RATE),
+                        "bitDepth": attrs.get(AttributeKey.BIT_DEPTH),
+                    }
+                )
+            rows.append(
+                {
+                    "username": result.username,
+                    "hasFreeUploadSlot": bool(result.has_free_slots),
+                    "uploadSpeed": result.avg_speed,
+                    "queueLength": result.queue_size,
+                    "files": files,
+                }
+            )
         return json_body(rows)
 
     @routes.delete("/api/v0/searches/{search_id}")
@@ -402,7 +452,11 @@ def build_app(service, token):
             if not filename:
                 continue
             existing = next(
-                (t for t in service.downloads() if t.username == username and t.remote_path == filename),
+                (
+                    t
+                    for t in service.downloads()
+                    if t.username == username and t.remote_path == filename
+                ),
                 None,
             )
             if existing is not None and existing.is_finalized():
@@ -417,7 +471,9 @@ def build_app(service, token):
 
     @routes.delete("/api/v0/transfers/downloads/{username}/{transfer_id}")
     async def cancel(request):
-        transfer = service.find_download(request.match_info["username"], request.match_info["transfer_id"])
+        transfer = service.find_download(
+            request.match_info["username"], request.match_info["transfer_id"]
+        )
         if transfer is None:
             return json_body({"error": "unknown transfer"}, 404)
         if not transfer.is_finalized():
@@ -431,12 +487,16 @@ def build_app(service, token):
 
     @routes.get("/api/v0/discover/recommendations")
     async def global_recommendations(_request):
-        data = await service.cached("global", 30 * 60, lambda: service.recommendations(False))
+        data = await service.cached(
+            "global", 30 * 60, lambda: service.recommendations(False)
+        )
         return json_body(data)
 
     @routes.get("/api/v0/discover/recommendations/personal")
     async def personal_recommendations(_request):
-        data = await service.cached("personal", 5 * 60, lambda: service.recommendations(True))
+        data = await service.cached(
+            "personal", 5 * 60, lambda: service.recommendations(True)
+        )
         return json_body(data)
 
     @routes.get("/api/v0/discover/rooms")

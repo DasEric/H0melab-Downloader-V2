@@ -369,13 +369,14 @@ INVERSE_LANG_LABELS = {v: k for k, v in LANG_LABELS.items()}
 # -----------------------------
 
 
+# AniWorld dropped "/stream" from its links; both forms name the same title.
 H0MELAB_SERIES_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/[a-zA-Z0-9\-]+/?$", re.IGNORECASE
+    r"^https?://(www\.)?aniworld\.to/anime/(stream/)?[a-zA-Z0-9\-]+/?$", re.IGNORECASE
 )
 
 # series slug + (/staffel-N or /filme)
 H0MELAB_SEASON_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/"
+    r"^https?://(www\.)?aniworld\.to/anime/(stream/)?"
     r"[a-zA-Z0-9\-]+/"
     r"(staffel-\d+|filme)"
     r"/?$",
@@ -383,7 +384,7 @@ H0MELAB_SEASON_PATTERN = re.compile(
 )
 
 H0MELAB_EPISODE_PATTERN = re.compile(
-    r"^https?://(www\.)?aniworld\.to/anime/stream/"
+    r"^https?://(www\.)?aniworld\.to/anime/(stream/)?"
     r"[a-zA-Z0-9\-]+/"  # series slug
     r"(staffel-\d+/episode-\d+|"  # season/episode
     r"filme/film-\d+)"  # movie/film

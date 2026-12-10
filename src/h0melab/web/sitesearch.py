@@ -97,7 +97,9 @@ def search(site, keyword):
         from ..models.broadcasters.zdf import ZDFClient
 
         cls = {"zdf": ZDFEpisode, "dmax": DMAXEpisode}[site]
-        collection = (site == "zdf" and is_zdf_collection(keyword)) or (site == "dmax" and DMAX_COLLECTION_PATTERN.fullmatch(keyword))
+        collection = (site == "zdf" and is_zdf_collection(keyword)) or (
+            site == "dmax" and DMAX_COLLECTION_PATTERN.fullmatch(keyword)
+        )
         if not keyword.lower().startswith(("http:", "https:")):
             client = {"zdf": ZDFClient, "dmax": DMAXClient}[site]()
             try:
@@ -109,9 +111,20 @@ def search(site, keyword):
         if not cls.pattern.fullmatch(keyword) and not collection:
             return SearchResults(error=f"{cls.name}: enter a valid video or show URL")
         try:
-            episode = ({"zdf": zdf_title, "dmax": dmax_title}[site])(keyword) if collection else cls(keyword)
-            return [{"title": episode.title, "url": keyword, "poster": episode.poster_url,
-                     "source": site, "media_type": "movie" if episode.is_movie else "series"}]
+            episode = (
+                ({"zdf": zdf_title, "dmax": dmax_title}[site])(keyword)
+                if collection
+                else cls(keyword)
+            )
+            return [
+                {
+                    "title": episode.title,
+                    "url": keyword,
+                    "poster": episode.poster_url,
+                    "source": site,
+                    "media_type": "movie" if episode.is_movie else "series",
+                }
+            ]
         except ValueError as exc:
             return SearchResults(error=str(exc))
     query = SITE_SEARCH.get(site)

@@ -74,6 +74,7 @@ def _run_owned():
                 if item.get("source") == "seerr":
                     from . import seerr_files
                     from .seerr_processing import stopped
+
                     current = db.get_queue_item(item["id"])
                     # A notification failure after commit must not undo completion.
                     if current and current["status"] == "running" and not stopped(item):
@@ -162,6 +163,7 @@ def _process(item):
         raise ValueError("Retired request: review and submit this media through Seerr")
     if item.get("source") == "seerr":
         from . import seerr
+
         if not seerr.prepare(item):
             return
     entries = json.loads(item["episodes"])
@@ -178,6 +180,7 @@ def _process(item):
         try:
             if item.get("source") == "seerr":
                 from .seerr_processing import stopped
+
                 if stopped(item):
                     return
             if db.queue_control_flags(queue_id)[2]:
@@ -186,12 +189,17 @@ def _process(item):
             db.update_queue_progress(queue_id, index, url)
             if item.get("source") == "seerr":
                 from . import seerr_files
+
                 if seerr_files.existing(entry):
                     db.update_queue_progress(queue_id, index + 1, "")
                     continue
                 if entry.get("_receipt_only"):
                     from .seerr_processing import review
-                    review(item, "Previously verified episode disappeared; retry to resolve its source")
+
+                    review(
+                        item,
+                        "Previously verified episode disappeared; retry to resolve its source",
+                    )
                     return
             entry_options = dict(item)
             entry_path = selected_path
@@ -215,7 +223,9 @@ def _process(item):
                         "Movie/show destinations were removed; configure them and retry"
                     )
             if item.get("source") != "seerr":
-                provider, episode = _build_episode(url, extra, entry_options, entry_path)
+                provider, episode = _build_episode(
+                    url, extra, entry_options, entry_path
+                )
             if item.get("source") == "seerr":
                 pass  # Seerr applies its canonical layout and fresh targets below.
             elif media_targets.read()["enabled"] and provider.name != "MangaFire":
@@ -293,10 +303,12 @@ def _process(item):
                 refresh_kind = None
                 if item.get("source") == "seerr":
                     from .seerr_processing import stopped
+
                     if stopped(item):
                         return
                     from . import seerr_files
                     from .seerr_fallback import download_entry
+
                     existed = download_entry(item, entry, entry_path, index)
                     if existed is None:
                         return
@@ -331,10 +343,12 @@ def _process(item):
                     episode.download()
                 if refresh_kind:
                     from . import jellyfin, plex
+
                     jellyfin.refresh(refresh_kind)
                     plex.refresh(refresh_kind)
                     if item.get("source") == "seerr":
                         from . import fliks
+
                         fliks.after_download(item)
             finally:
                 captcha._local.queue_id = None
@@ -345,8 +359,10 @@ def _process(item):
 
             if item.get("source") == "seerr":
                 from .seerr_matching import IdentityReviewRequired
+
                 if isinstance(exc, IdentityReviewRequired):
                     from .seerr_processing import review
+
                     db.update_queue_progress(queue_id, index, "")
                     review(item, str(exc))
                     return
@@ -410,17 +426,25 @@ def _process(item):
                 )
             if item.get("source") == "seerr":
                 from . import seerr_files
-                seerr_files.finish(item, "completed" if everything_done else "cancelled", all_existing)
+
+                seerr_files.finish(
+                    item, "completed" if everything_done else "cancelled", all_existing
+                )
             if everything_done and item.get("source") == "discord":
                 _notify_discord(item)
             return
 
     db.update_queue_progress(queue_id, len(entries), "")
-    status = "failed" if errors and (item.get("source") == "seerr" or len(errors) == len(entries)) else "completed"
+    status = (
+        "failed"
+        if errors and (item.get("source") == "seerr" or len(errors) == len(entries))
+        else "completed"
+    )
     if item.get("source") != "seerr":
         db.set_queue_status(queue_id, status)
     if item.get("source") == "seerr":
         from . import seerr_files
+
         seerr_files.finish(item, status, all_existing)
 
     if item.get("source") == "upcoming":

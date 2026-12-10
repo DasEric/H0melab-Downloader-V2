@@ -47,8 +47,11 @@ def raw(path, params):
     headers = _auth(params)
     try:
         response = requests.get(
-            f"{BASE_URL}/{path.lstrip('/')}", params=params,
-            headers=headers, timeout=15, allow_redirects=False,
+            f"{BASE_URL}/{path.lstrip('/')}",
+            params=params,
+            headers=headers,
+            timeout=15,
+            allow_redirects=False,
         )
     except Exception:
         raise TMDBTransientError("TMDB request failed") from None
@@ -64,18 +67,23 @@ def _get(path, **params):
     for attempt in range(3):
         try:
             response = requests.get(
-                f"{BASE_URL}/{path.lstrip('/')}", params=params,
-                headers=headers, timeout=15, allow_redirects=False,
+                f"{BASE_URL}/{path.lstrip('/')}",
+                params=params,
+                headers=headers,
+                timeout=15,
+                allow_redirects=False,
             )
         except Exception:
             if attempt < 2:
-                time.sleep(0.2 * (2 ** attempt))
+                time.sleep(0.2 * (2**attempt))
                 continue
             raise TMDBTransientError("TMDB request failed") from None
         if response.status_code in (401, 403):
             raise TMDBError("TMDB rejected the configured key")
-        if (response.status_code == 429 or 500 <= response.status_code < 600) and attempt < 2:
-            time.sleep(0.2 * (2 ** attempt))
+        if (
+            response.status_code == 429 or 500 <= response.status_code < 600
+        ) and attempt < 2:
+            time.sleep(0.2 * (2**attempt))
             continue
         if response.status_code == 429 or 500 <= response.status_code < 600:
             raise TMDBTransientError(f"TMDB request failed ({response.status_code})")
@@ -88,7 +96,6 @@ def _get(path, **params):
         if not isinstance(data, dict):
             raise TMDBError("TMDB returned an invalid response")
         return data
-
 
 
 def _movie(item):
@@ -193,8 +200,14 @@ def identity_details(media_type, tmdb_id=None, imdb_id=None, language="de-DE"):
             raise TMDBError("A TMDB or IMDb id is required")
         result = _get(f"find/{imdb_id}", external_source="imdb_id", language=language)
         rows = result.get("movie_results" if media_type == "movie" else "tv_results")
-        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
-            raise TMDBError("IMDb identity is not uniquely resolved for this media type")
+        if (
+            not isinstance(rows, list)
+            or len(rows) != 1
+            or not isinstance(rows[0], dict)
+        ):
+            raise TMDBError(
+                "IMDb identity is not uniquely resolved for this media type"
+            )
         tmdb_id = _positive_id(rows[0].get("id"))
     raw = _get(f"{media_type}/{tmdb_id}", language=language)
     if type(raw.get("id")) is not int or raw["id"] != tmdb_id:
@@ -219,16 +232,27 @@ def identity_details(media_type, tmdb_id=None, imdb_id=None, language="de-DE"):
     if not isinstance(rows, list):
         raise TMDBError("TMDB returned invalid alternative titles")
     result = _movie(raw) if media_type == "movie" else _series(raw)
-    result.update(imdb_id=resolved_imdb, external_ids=external,
-                  alternative_titles=list(dict.fromkeys(
-                      row["title"] for row in rows if isinstance(row, dict)
-                      and isinstance(row.get("title"), str) and row["title"].strip())),
-                  seasons=[])
+    result.update(
+        imdb_id=resolved_imdb,
+        external_ids=external,
+        alternative_titles=list(
+            dict.fromkeys(
+                row["title"]
+                for row in rows
+                if isinstance(row, dict)
+                and isinstance(row.get("title"), str)
+                and row["title"].strip()
+            )
+        ),
+        seasons=[],
+    )
     if media_type == "tv":
         seasons = raw.get("seasons", [])
         if not isinstance(seasons, list) or any(
-            not isinstance(row, dict) or type(row.get("season_number")) is not int
-            or row["season_number"] < 0 for row in seasons
+            not isinstance(row, dict)
+            or type(row.get("season_number")) is not int
+            or row["season_number"] < 0
+            for row in seasons
         ):
             raise TMDBError("TMDB returned invalid seasons")
         if len({row["season_number"] for row in seasons}) != len(seasons):
@@ -243,7 +267,10 @@ def season_details(tmdb_id, season_number, language="de-DE"):
     if type(season_number) is not int or season_number < 0:
         raise TMDBError("Invalid season number")
     result = _get(f"tv/{tmdb_id}/season/{season_number}", language=language)
-    if type(result.get("season_number")) is not int or result["season_number"] != season_number:
+    if (
+        type(result.get("season_number")) is not int
+        or result["season_number"] != season_number
+    ):
         raise TMDBError("TMDB returned a conflicting season")
     episodes = result.get("episodes")
     if not isinstance(episodes, list):
@@ -253,10 +280,14 @@ def season_details(tmdb_id, season_number, language="de-DE"):
         if not isinstance(row, dict):
             raise TMDBError("TMDB returned invalid episodes")
         number = row.get("episode_number")
-        if (type(number) is not int or number <= 0 or number in seen
-                or type(row.get("season_number")) is not int
-                or row["season_number"] != season_number
-                or (row.get("show_id") is not None and row["show_id"] != tmdb_id)):
+        if (
+            type(number) is not int
+            or number <= 0
+            or number in seen
+            or type(row.get("season_number")) is not int
+            or row["season_number"] != season_number
+            or (row.get("show_id") is not None and row["show_id"] != tmdb_id)
+        ):
             raise TMDBError("TMDB returned conflicting episode numbering")
         seen.add(number)
         row["series_tmdb_id"] = tmdb_id

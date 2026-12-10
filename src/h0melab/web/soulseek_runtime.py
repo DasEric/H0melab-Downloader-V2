@@ -33,7 +33,9 @@ KEYS = {
 DEFAULT_LISTEN_PORT = 50300
 PACKAGES = ("aioslsk", "aiohttp")
 UPDATE_EVERY = 24 * 60 * 60
-SERVICE_SCRIPT = Path(__file__).resolve().parent.parent / "soulseek_service" / "service.py"
+SERVICE_SCRIPT = (
+    Path(__file__).resolve().parent.parent / "soulseek_service" / "service.py"
+)
 _RESTART_DELAYS = (5, 15, 30, 60, 120)
 
 _lock = threading.RLock()
@@ -96,7 +98,9 @@ def _generated_credentials():
     username = "h0melab-" + "".join(secrets.choice(alphabet) for _ in range(8))
     password = secrets.token_urlsafe(18)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"username": username, "password": password}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"username": username, "password": password}), encoding="utf-8"
+    )
     return username, password
 
 
@@ -232,7 +236,14 @@ def _run(args, timeout):
 
 def _installed_version():
     try:
-        out = _run([_venv_python(), "-c", "from importlib.metadata import version; print(version('aioslsk'))"], 60)
+        out = _run(
+            [
+                _venv_python(),
+                "-c",
+                "from importlib.metadata import version; print(version('aioslsk'))",
+            ],
+            60,
+        )
         return out.strip()
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
         return ""
@@ -241,7 +252,9 @@ def _installed_version():
 def install(force_update=False):
     """Create the venv and install or update aioslsk. Returns the version."""
     if getattr(sys, "frozen", False):
-        raise RuntimeError("The bundled desktop build cannot install the Soulseek client; use Docker or pip")
+        raise RuntimeError(
+            "The bundled desktop build cannot install the Soulseek client; use Docker or pip"
+        )
     base = base_dir()
     base.mkdir(parents=True, exist_ok=True)
     stamp = base / "last-update"
@@ -257,7 +270,18 @@ def install(force_update=False):
         pass
     if force_update or due or not _installed_version():
         _set("installing", "Downloading the newest Soulseek client (aioslsk)…")
-        _run([python, "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", *PACKAGES], 900)
+        _run(
+            [
+                python,
+                "-m",
+                "pip",
+                "install",
+                "--disable-pip-version-check",
+                "--upgrade",
+                *PACKAGES,
+            ],
+            900,
+        )
         stamp.write_text(str(time.time()))
     version = _installed_version()
     if not version:
@@ -340,7 +364,9 @@ def _wait_until_listening(runtime, timeout=30):
         if _process is None or _process.poll() is not None:
             return False
         try:
-            with socket.create_connection(("127.0.0.1", runtime["api_port"]), timeout=1):
+            with socket.create_connection(
+                ("127.0.0.1", runtime["api_port"]), timeout=1
+            ):
                 return True
         except OSError:
             time.sleep(0.5)
@@ -368,14 +394,20 @@ def _supervise():
             _set("starting", "Starting the Soulseek client…", version=version)
             runtime = _launch()
             if not _wait_until_listening(runtime):
-                raise RuntimeError("the Soulseek service did not start, see soulseek/service.log")
+                raise RuntimeError(
+                    "the Soulseek service did not start, see soulseek/service.log"
+                )
             _set("running", "", version=version)
             attempt = 0
-            while not _stop.is_set() and _process is not None and _process.poll() is None:
+            while (
+                not _stop.is_set() and _process is not None and _process.poll() is None
+            ):
                 _stop.wait(2)
             if _stop.is_set():
                 break
-            raise RuntimeError("the Soulseek service stopped unexpectedly, see soulseek/service.log")
+            raise RuntimeError(
+                "the Soulseek service stopped unexpectedly, see soulseek/service.log"
+            )
         except Exception as exc:
             logger.warning("Soulseek service: %s", exc)
             _set("error", str(exc))
@@ -397,7 +429,9 @@ def ensure_started():
             return
         _stop.clear()
         _set("starting", "Starting the Soulseek client…")
-        _supervisor = threading.Thread(target=_supervise, name="h0melab-soulseek", daemon=True)
+        _supervisor = threading.Thread(
+            target=_supervise, name="h0melab-soulseek", daemon=True
+        )
         _supervisor.start()
     from . import music_convert
 

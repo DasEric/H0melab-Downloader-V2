@@ -2023,8 +2023,6 @@ def playwright_get_hanime_stream_url(url: str) -> str:
     return get_direct_link_from_hanime_tv(api_data)
 
 
-
-
 def playwright_get_veev_stream_url(url: str, timeout: int = 30) -> str:
     """Run Veev's player handshake and capture its signed media URL."""
     from urllib.parse import urlparse

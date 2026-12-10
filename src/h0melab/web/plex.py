@@ -12,7 +12,13 @@ logger = get_logger(__name__)
 
 KEYS = {
     name: "H0MELAB_PLEX_" + name.upper()
-    for name in ("url", "api_key", "movie_library_id", "series_library_id", "music_library_id")
+    for name in (
+        "url",
+        "api_key",
+        "movie_library_id",
+        "series_library_id",
+        "music_library_id",
+    )
 }
 
 
@@ -192,7 +198,9 @@ def libraries(payload):
 
 def refresh(media_type):
 
-    kind = {"movie": "movie", "tv": "series", "series": "series", "music": "music"}.get(media_type)
+    kind = {"movie": "movie", "tv": "series", "series": "series", "music": "music"}.get(
+        media_type
+    )
 
     if not kind:
         return False

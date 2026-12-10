@@ -218,7 +218,9 @@ def _map_episodes(identity, canonical_seasons, rows, mappings, language=None):
                 entries.append(receipt)
                 continue
             if not _aired(episode):
-                pending.append({**episode, "season_number": number, "reason": "not_yet_aired"})
+                pending.append(
+                    {**episode, "season_number": number, "reason": "not_yet_aired"}
+                )
                 continue
             mapping = [
                 m
@@ -308,13 +310,19 @@ def _series_plan(item, identity, request, seasons, canonical_seasons, ranked, ch
         mappings = (request.get("episode_mapping") or []) if manual else []
         source_seasons = sorted(
             set(seasons)
-            | {m["source_season_number"] for m in mappings if "source_season_number" in m}
+            | {
+                m["source_season_number"]
+                for m in mappings
+                if "source_season_number" in m
+            }
         )
         try:
             rows = episode_rows(hit, source_seasons)
         except Exception:
             # Provider errors can carry signed URLs; log only which site failed.
-            logger.warning("Episode list unavailable on %s; trying next source", hit.get("source"))
+            logger.warning(
+                "Episode list unavailable on %s; trying next source", hit.get("source")
+            )
             continue
         entries, pending, used = _map_episodes(
             identity, canonical_seasons, rows, mappings, item.get("language")
@@ -349,7 +357,9 @@ def _series_plan(item, identity, request, seasons, canonical_seasons, ranked, ch
         if first is not None:
             seerr.update(
                 request["request_id"],
-                episode_review=_episode_review(first[0], first[1], canonical_seasons, first[2]),
+                episode_review=_episode_review(
+                    first[0], first[1], canonical_seasons, first[2]
+                ),
             )
         raise ReviewRequired("No enabled site offers the requested episodes")
     return primary
@@ -364,7 +374,9 @@ def prepare(item):
         from . import fliks
 
         if not fliks.enabled():
-            return review(item, "Fliks integration is disabled; enable it before retrying")
+            return review(
+                item, "Fliks integration is disabled; enable it before retrying"
+            )
     elif not seerr.enabled():
         return review(item, "Seerr integration is disabled; enable it before retrying")
     try:
@@ -501,14 +513,22 @@ def prepare(item):
             entries = [{"url": hit["url"], "season": 0, "episode": 0}]
         else:
             plan = _series_plan(
-                item, identity, request, payload["seasons"], canonical_seasons, ranked, chosen
+                item,
+                identity,
+                request,
+                payload["seasons"],
+                canonical_seasons,
+                ranked,
+                chosen,
             )
             if plan is None:
                 return False
             hit, entries, pending, source_rows = plan
             seerr.update(
                 request["request_id"],
-                episode_review=_episode_review(hit, source_rows, canonical_seasons, pending),
+                episode_review=_episode_review(
+                    hit, source_rows, canonical_seasons, pending
+                ),
             )
         manual = chosen is not None and hit["url"] == chosen["url"]
         if manual:
