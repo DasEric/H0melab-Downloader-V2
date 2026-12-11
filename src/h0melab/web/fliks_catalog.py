@@ -164,6 +164,34 @@ def search_title(value):
     return " ".join(text.split())
 
 
+_SUBTITLE = re.compile(r"\s+[-–]\s+|:\s+")
+
+
+def main_title(value):
+    """The title before a subtitle ("Violent Night - Eine tödliche Bescherung"), else ""."""
+    text = search_title(value)
+    parts = _SUBTITLE.split(text, maxsplit=1)
+    return parts[0].strip() if len(parts) == 2 and norm(parts[0]) else ""
+
+
+def _pick_main(results, hit, main, kind):
+    """The TMDB work named exactly `main`, the site's title without its subtitle.
+
+    Only a title match counts here, and a year the site gives must agree: the
+    short title alone is too loose for TMDB's first hit.
+    """
+    wanted, site_year = variants(main), _site_year(hit)
+    for item in results:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        if not wanted & _tmdb_titles(item, kind):
+            continue
+        tmdb_year = _tmdb_year(item, kind)
+        if site_year is None or tmdb_year is None or abs(site_year - tmdb_year) <= 1:
+            return item
+    return None
+
+
 def _year(value):
     if isinstance(value, int) and not isinstance(value, bool) and 1800 < value < 2200:
         return value
@@ -283,6 +311,14 @@ def resolve(kind, hit, language):
             if status != 200 or not isinstance(data, dict):
                 return None
             item = _pick(data.get("results") or [], hit, kind)
+            main = main_title(title)
+            if item is None and main:
+                # A German subtitle TMDB does not list finds nothing as a whole.
+                params = {"query": main, "language": language}
+                status, data, _ = tmdb.raw(f"/search/{kind}", params)
+                if status != 200 or not isinstance(data, dict):
+                    return None
+                item = _pick_main(data.get("results") or [], hit, main, kind)
     except tmdb.TMDBError as exc:
         logger.warning("TMDB lookup for Fliks failed: %s", exc)
         return None

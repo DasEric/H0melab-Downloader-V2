@@ -761,3 +761,69 @@ def test_relay_refuses_other_paths_over_http(client, setup):
 def test_relay_needs_plugin_mode(client, setup, monkeypatch):
     monkeypatch.setenv(fliks.PLUGIN, "0")
     assert client.get(f"{URL}?path=/movie/1").status_code == 409
+
+
+VIOLENT_NIGHT = {
+    "id": 899112,
+    "title": "Violent Night",
+    "original_title": "Violent Night",
+    "release_date": "2022-11-30",
+    "popularity": 40.0,
+}
+VIOLENT_NIGHTS = {
+    "id": 5,
+    "title": "Violent Nights",
+    "original_title": "Violent Nights",
+    "release_date": "2010-01-01",
+    "popularity": 1.0,
+}
+
+
+def test_main_title_drops_a_subtitle():
+    assert (
+        fliks_catalog.main_title("Violent Night - Eine Tödliche Bescherung")
+        == "Violent Night"
+    )
+    assert fliks_catalog.main_title("Mission: Impossible") == "Mission"
+    assert fliks_catalog.main_title("Interstellar") == ""
+    assert fliks_catalog.main_title("Dark - Staffel 2") == ""
+
+
+def test_a_site_title_with_a_german_subtitle_is_found(setup, monkeypatch):
+    """TMDB lists the film as "Violent Night"; MegaKino adds its German subtitle."""
+    queries = []
+
+    def raw(path, params):
+        queries.append(params.get("query"))
+        query = fliks_catalog.norm(params.get("query"))
+        hits = [
+            i
+            for i in (VIOLENT_NIGHTS, VIOLENT_NIGHT)
+            if query and query in fliks_catalog.norm(i["title"])
+        ]
+        return 200, {"page": 1, "results": hits, "total_results": len(hits)}, None
+
+    monkeypatch.setattr(tmdb, "raw", raw)
+    sites(
+        monkeypatch,
+        {"megakino": [{"title": "Violent Night - Eine Tödliche Bescherung"}]},
+    )
+    _, body, _ = fliks_catalog.relay(
+        "/search/movie", {"query": "Violent Night - Eine Tödliche Bescherung"}
+    )
+    assert [i["id"] for i in body["results"]] == [899112]
+    assert "Violent Night" in queries
+
+
+def test_the_short_title_needs_a_year_that_agrees(setup, monkeypatch):
+    monkeypatch.setattr(
+        tmdb,
+        "raw",
+        lambda path, params: (
+            200,
+            {"results": [VIOLENT_NIGHT] if params["query"] == "Violent Night" else []},
+            None,
+        ),
+    )
+    hit = {"title": "Violent Night - Eine Tödliche Bescherung", "year": 1999}
+    assert fliks_catalog.resolve("movie", hit, "de-DE") is None
