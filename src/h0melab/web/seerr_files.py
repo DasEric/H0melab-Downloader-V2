@@ -578,3 +578,7 @@ def finish(item, status, all_existing=False):
             (final, details, time.time(), request["request_id"]),
         )
     seerr.notify(request["request_id"], final, item["title"])
+    if final in ("completed", "already_present", "partial"):
+        from . import fliks
+
+        fliks.after_finish(item)

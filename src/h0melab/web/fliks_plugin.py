@@ -34,8 +34,9 @@ REQUEST_OFFSET = 1_500_000_000
 MAX_TRANSFER_ID = 2147483647 - REQUEST_OFFSET
 SEARCH_CACHE_SECONDS = 30 * 60
 IMPORT_CHECK_SECONDS = 15
-# A season can take Fliks a while to read: past this, the import is reported failed.
-IMPORT_TIMEOUT_SECONDS = 30 * 60
+# A season can take Fliks a while to read, longer while it still analyses earlier
+# imports and refuses the rescan: past this, the import is reported failed.
+IMPORT_TIMEOUT_SECONDS = 3 * 3600
 # Finished transfers stay in the list this long, so the plugin sees how they ended.
 KEEP_FINISHED_SECONDS = 24 * 3600
 REF_PATTERN = re.compile(r"h0melab-(\d{1,10})")

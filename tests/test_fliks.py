@@ -1,4 +1,5 @@
 import json
+from typing import ClassVar
 
 import pytest
 
@@ -468,43 +469,106 @@ def test_seerr_downloads_trigger_no_fliks_rescan(configured, monkeypatch):
     assert scheduled == []
 
 
-def test_rescans_of_one_title_are_merged(monkeypatch):
-    timers = []
+class FakeTimer:
+    made: ClassVar[list] = []
 
-    class Timer:
-        def __init__(self, delay, func, args):
-            self.delay, self.args, self.cancelled = delay, args, False
-            timers.append(self)
+    def __init__(self, delay, func, args):
+        self.delay, self.args, self.cancelled = delay, args, False
+        FakeTimer.made.append(self)
 
-        def cancel(self):
-            self.cancelled = True
+    def cancel(self):
+        self.cancelled = True
 
-        def start(self):
-            pass
+    def start(self):
+        pass
 
-    monkeypatch.setattr(fliks.threading, "Timer", Timer)
+
+@pytest.fixture
+def timers(monkeypatch):
+    FakeTimer.made = []
+    monkeypatch.setattr(fliks.threading, "Timer", FakeTimer)
     monkeypatch.setattr(fliks, "_rescans", {})
+    return FakeTimer.made
+
+
+def test_rescans_of_one_title_are_merged(timers):
     fliks.schedule_rescan(80)
     fliks.schedule_rescan(80)
     assert [t.cancelled for t in timers] == [True, False]
     assert timers[-1].delay == fliks.RESCAN_DELAY
 
 
-def test_busy_rescan_is_retried(monkeypatch):
-    retries = []
+def test_a_finished_download_rescans_soon(configured, monkeypatch, timers):
+    serve(monkeypatch, [row()])
+    fliks.sync_once()
+    with db.session() as conn:
+        qid = conn.execute("SELECT id FROM download_queue").fetchone()[0]
+    fliks.after_download({"id": qid, "source": "seerr"})
+    fliks.after_finish({"id": qid, "source": "seerr"})
+    assert [(t.delay, t.cancelled) for t in timers] == [
+        (fliks.RESCAN_DELAY, True),
+        (fliks.RESCAN_FINISHED_DELAY, False),
+    ]
+
+
+def test_busy_rescan_is_retried_with_a_growing_pause(monkeypatch, timers):
     monkeypatch.setattr(fliks, "rescan", lambda media_id: False)
-    monkeypatch.setattr(
-        fliks,
-        "schedule_rescan",
-        lambda media_id, delay=None, attempt=1: retries.append(
-            (media_id, delay, attempt)
-        ),
+    clock = [1000.0]
+    monkeypatch.setattr(fliks.time, "time", lambda: clock[0])
+
+    fliks._run_rescan(80)
+    assert timers[-1].delay == fliks.RESCAN_RETRY
+    assert timers[-1].args == (80, 1000.0)
+
+    clock[0] = 1000.0 + 300
+    fliks._run_rescan(80, 1000.0)
+    assert timers[-1].delay == 300
+    clock[0] = 1000.0 + 3000
+    fliks._run_rescan(80, 1000.0)
+    assert timers[-1].delay == fliks.RESCAN_RETRY_MAX
+
+    count = len(timers)
+    clock[0] = 1000.0 + fliks.RESCAN_GIVE_UP
+    fliks._run_rescan(80, 1000.0)
+    assert len(timers) == count  # given up
+
+
+def test_new_files_do_not_cut_a_busy_wait_short(monkeypatch, timers):
+    monkeypatch.setattr(fliks, "rescan", lambda media_id: False)
+    fliks._run_rescan(80)
+    waiting = timers[-1]
+    fliks.schedule_rescan(80)
+    fliks.schedule_rescan(80, delay=0)
+    assert timers[-1] is waiting and not waiting.cancelled
+
+
+def test_a_started_rescan_is_not_repeated(monkeypatch, timers):
+    monkeypatch.setattr(fliks, "rescan", lambda media_id: True)
+    fliks._run_rescan(80)
+    assert timers == []
+
+
+def test_finished_seerr_item_tells_fliks(monkeypatch):
+    from h0melab.web import seerr_files
+
+    finished = []
+    monkeypatch.setattr(fliks, "after_finish", finished.append)
+    qid, _ = seerr.accept(
+        seerr.parse_payload(
+            {
+                "notification_type": "MEDIA_APPROVED",
+                "media_type": "movie",
+                "media_tmdbid": "603",
+                "request_id": "9",
+            }
+        )
     )
-    fliks._run_rescan(80, 1)
-    assert retries == [(80, fliks.RESCAN_RETRY, 2)]
-    retries.clear()
-    fliks._run_rescan(80, fliks.RESCAN_ATTEMPTS)
-    assert retries == []
+    item = db.get_queue_item(qid)
+    seerr_files.finish(item, "completed")
+    assert [i["id"] for i in finished] == [qid]
+    finished.clear()
+    seerr_files.finish(item, "failed")
+    assert finished == []
 
 
 # ---------------------------------------------------------------------------

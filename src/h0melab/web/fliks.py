@@ -44,11 +44,16 @@ ID_OFFSET = 1_000_000_000
 MAX_FLIKS_ID = 2147483647 - ID_OFFSET
 DEFAULT_INTERVAL = 30
 MIN_INTERVAL, MAX_INTERVAL = 10, 86400
-# A series finishes episode after episode: one rescan once it has gone quiet
-# for a moment instead of one per file, and a retry while one is still running.
-RESCAN_DELAY = 15
-RESCAN_RETRY = 30
-RESCAN_ATTEMPTS = 10
+# A series finishes episode after episode: one rescan once the download is done
+# (or has gone quiet for a few minutes), not one per file. Fliks refuses a rescan
+# while one of the title still runs, and that includes its "Import abschließen",
+# which waits for every new file's analysis and can take an hour on a busy
+# server: ask again with a growing pause instead of every few seconds.
+RESCAN_DELAY = 180
+RESCAN_FINISHED_DELAY = 5
+RESCAN_RETRY = 60
+RESCAN_RETRY_MAX = 900
+RESCAN_GIVE_UP = 3 * 3600
 PAGE_SIZE = 100
 MAX_PAGES = 20
 TIMEOUT = 20
@@ -557,38 +562,73 @@ def wake():
 # ---------------------------------------------------------------------------
 # Rescan after downloads
 # ---------------------------------------------------------------------------
-def after_download(item):
-    """Called by the worker for each finished file of a Seerr-pipeline queue item."""
+def _fliks_media_of(item):
+    """The Fliks media id of a finished Seerr-pipeline queue item, else None."""
     if item.get("source") != "seerr" or not enabled():
-        return
+        return None
     from . import seerr
 
+    payload = seerr.get_request(queue_id=item["id"])["payload"]
+    if payload.get("source") == "fliks" and payload.get("fliks_media_id"):
+        return payload["fliks_media_id"]
+    return None
+
+
+def after_download(item):
+    """Called by the worker for each finished file of a Seerr-pipeline queue item.
+
+    Only (re)arms a quiet-period timer: the rescan itself follows the whole
+    download (`after_finish`) or a few quiet minutes, whichever comes first.
+    """
     try:
-        payload = seerr.get_request(queue_id=item["id"])["payload"]
-        if payload.get("source") == "fliks" and payload.get("fliks_media_id"):
-            schedule_rescan(payload["fliks_media_id"])
+        media_id = _fliks_media_of(item)
+        if media_id:
+            schedule_rescan(media_id)
     except Exception:
         # A rescan is a convenience: it must never fail the finished download.
         logger.exception("Could not schedule the Fliks rescan")
 
 
-def schedule_rescan(media_id, delay=None, attempt=1):
-    """(Re)start the quiet-period timer of one title; the last file wins."""
+def after_finish(item):
+    """The queue item is done: one rescan of its title now."""
+    try:
+        media_id = _fliks_media_of(item)
+        if media_id:
+            schedule_rescan(media_id, delay=RESCAN_FINISHED_DELAY)
+    except Exception:
+        logger.exception("Could not schedule the Fliks rescan")
+
+
+def schedule_rescan(media_id, delay=None):
+    """(Re)start the quiet-period timer of one title; the last file wins.
+
+    A title already waiting for Fliks to finish a running rescan keeps that
+    wait: the retry covers every file that finished meanwhile.
+    """
     with _rescan_lock:
-        old = _rescans.pop(media_id, None)
-        if old is not None:
-            old.cancel()
-        timer = threading.Timer(
-            RESCAN_DELAY if delay is None else delay,
-            _run_rescan,
-            args=(media_id, attempt),
-        )
-        timer.daemon = True
-        _rescans[media_id] = timer
-        timer.start()
+        old = _rescans.get(media_id)
+        if old is not None and old[1] is not None:
+            return
+        _start_timer(media_id, RESCAN_DELAY if delay is None else delay, None)
 
 
-def _run_rescan(media_id, attempt):
+def _start_timer(media_id, delay, busy_since):
+    """Caller holds `_rescan_lock`. `busy_since`: when Fliks first said busy, else None."""
+    old = _rescans.pop(media_id, None)
+    if old is not None:
+        old[0].cancel()
+    timer = threading.Timer(delay, _run_rescan, args=(media_id, busy_since))
+    timer.daemon = True
+    _rescans[media_id] = (timer, busy_since)
+    timer.start()
+
+
+def retry_delay(busy_since, now):
+    """Wait as long again as Fliks has been busy so far: one minute up to 15."""
+    return min(max(RESCAN_RETRY, now - busy_since), RESCAN_RETRY_MAX)
+
+
+def _run_rescan(media_id, busy_since=None):
     with _rescan_lock:
         _rescans.pop(media_id, None)
     try:
@@ -598,11 +638,16 @@ def _run_rescan(media_id, attempt):
         return
     if started:
         logger.info("Fliks rescan of media #%s requested", media_id)
-    elif attempt < RESCAN_ATTEMPTS:
-        # A scan of this title is still running: it may have missed the newest file.
-        schedule_rescan(media_id, RESCAN_RETRY, attempt + 1)
-    else:
+        return
+    now = time.time()
+    since = busy_since or now
+    if now - since >= RESCAN_GIVE_UP:
         logger.warning("Fliks stayed busy; media #%s was not rescanned", media_id)
+        return
+    # A scan of this title is still running: it may have missed the newest file.
+    with _rescan_lock:
+        if media_id not in _rescans:
+            _start_timer(media_id, retry_delay(since, now), since)
 
 
 def ensure_started():
