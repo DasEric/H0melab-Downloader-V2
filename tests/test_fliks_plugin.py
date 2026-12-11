@@ -276,6 +276,29 @@ def test_running_transfer_reports_progress(plugin):
     assert entry["size_bytes"] == 1000
 
 
+def test_a_running_file_reports_its_live_progress(plugin, monkeypatch):
+    """Without byte counts, the file being written counts with the worker's percent."""
+    from h0melab.models.common import common
+
+    ref = grab_movie()
+    set_state(ref, "downloading", "running")
+    queue_id = fliks_plugin._queue_id(ref)
+    live = {"active": True, "queue_id": queue_id, "percent": 60.0}
+    monkeypatch.setattr(common, "get_ffmpeg_progress", lambda: dict(live))
+    assert only(fliks_plugin.transfers())["progress"] == 0.6
+
+    with db.session() as conn:
+        conn.execute(
+            "UPDATE download_queue SET total_episodes=4,current_episode=2 WHERE id=?",
+            (queue_id,),
+        )
+    live["percent"] = 50.0
+    assert only(fliks_plugin.transfers())["progress"] == 0.625
+
+    live["queue_id"] = queue_id + 1  # another item's file does not count
+    assert only(fliks_plugin.transfers())["progress"] == 0.5
+
+
 @pytest.mark.parametrize(
     "status,queue_status,state",
     [

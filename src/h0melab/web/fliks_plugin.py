@@ -273,13 +273,28 @@ def grab(data):
 # Transfers
 # ---------------------------------------------------------------------------
 def _progress(queue):
+    """0..1 of a transfer: bytes when known, else finished files plus the running one.
+
+    The running file's share comes from the worker's live progress (the same the
+    queue page shows), so a movie does not sit at 0 % until it is complete.
+    """
     if not queue:
         return 0.0
     if queue["total_bytes"]:
         return min(1.0, queue["current_bytes"] / queue["total_bytes"])
-    if queue["total_episodes"]:
-        return min(1.0, queue["current_episode"] / queue["total_episodes"])
-    return 0.0
+    total = queue["total_episodes"] or 1
+    done = queue["current_episode"] or 0
+    partial = 0.0
+    if queue["status"] == "running":
+        from ..models.common.common import get_ffmpeg_progress
+
+        live = get_ffmpeg_progress()
+        if live.get("active") and str(live.get("queue_id")) == str(queue["id"]):
+            try:
+                partial = min(max(float(live.get("percent") or 0) / 100, 0.0), 1.0)
+            except (TypeError, ValueError):
+                partial = 0.0
+    return min(1.0, (done + partial) / total)
 
 
 def _error_text(request, queue):
