@@ -7,7 +7,7 @@ endpoints the H0melab plugin inside Fliks calls with a downloader API key.
 from flask import jsonify, request
 
 from ...logger import get_logger
-from .. import fliks, fliks_catalog, fliks_plugin, tmdb
+from .. import fliks, fliks_catalog, fliks_plugin, fliks_renumber, tmdb
 
 logger = get_logger(__name__)
 
@@ -24,6 +24,18 @@ def register(bp):
     bp.add_url_rule("/integrations/fliks/status", view_func=fliks_status)
     bp.add_url_rule("/integrations/fliks/test", view_func=fliks_test, methods=["POST"])
     bp.add_url_rule("/integrations/fliks/sync", view_func=fliks_sync, methods=["POST"])
+    bp.add_url_rule("/integrations/fliks/renumber", view_func=fliks_renumber_series)
+    bp.add_url_rule(
+        "/integrations/fliks/renumber/<int:media_id>",
+        view_func=fliks_renumber_plan,
+        methods=["GET"],
+    )
+    bp.add_url_rule(
+        "/integrations/fliks/renumber/<int:media_id>",
+        endpoint="fliks_renumber_apply",
+        view_func=fliks_renumber_apply,
+        methods=["POST"],
+    )
     bp.add_url_rule(f"{PLUGIN}/search", view_func=fliks_plugin_search)
     bp.add_url_rule(f"{PLUGIN}/tmdb", view_func=fliks_plugin_tmdb)
     bp.add_url_rule(f"{PLUGIN}/grab", view_func=fliks_plugin_grab, methods=["POST"])
@@ -172,3 +184,34 @@ def fliks_sync():
     except fliks.FliksError as exc:
         return jsonify(ok=False, error=str(exc)), 502
     return jsonify(ok=True, added=added)
+
+
+# ---------------------------------------------------------------------------
+# Renaming older files to Fliks' (TMDB's) episode numbers
+# ---------------------------------------------------------------------------
+def _renumber(call):
+    if not fliks.enabled():
+        return jsonify(error="Fliks integration is disabled"), 400
+    try:
+        return jsonify(call())
+    except fliks.FliksError as exc:
+        return jsonify(error=str(exc)), 502
+    except tmdb.TMDBError as exc:
+        return jsonify(error=f"TMDB: {exc}"), 502
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+
+
+def fliks_renumber_series():
+    return _renumber(lambda: {"series": fliks.library_series()})
+
+
+def fliks_renumber_plan(media_id):
+    return _renumber(lambda: fliks_renumber.plan(media_id))
+
+
+def fliks_renumber_apply(media_id):
+    token = _body().get("token")
+    if not isinstance(token, str) or not token:
+        return jsonify(error="Confirm a preview first"), 400
+    return _renumber(lambda: fliks_renumber.apply(media_id, token))

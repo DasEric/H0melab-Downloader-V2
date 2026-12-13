@@ -3181,6 +3181,44 @@ details.advanced summary:hover {
   overflow-wrap: anywhere;
 }
 
+/* Fliks: renaming older files to TMDB's episode numbers. */
+.fliks-renumber {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.fliks-renumber h3 {
+  margin: 0 0 6px;
+}
+.fliks-renumber .field {
+  margin-top: 14px;
+}
+.fliks-renumber select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.renumber-list {
+  max-height: 360px;
+  overflow: auto;
+  margin: 10px 0;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+.renumber-list table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.renumber-list td {
+  padding: 3px 6px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.renumber-list ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
 /* ===== Music (Soulseek) ===== */
 .music-cover {
   position: relative;

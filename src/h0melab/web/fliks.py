@@ -332,6 +332,26 @@ def library_tmdb_ids(kind):
     }
 
 
+def library_series():
+    """Every series of the Fliks library: [{"id", "title"}] by title (media.read)."""
+    response = _send("GET", "/api/media", "media.read", type="series", limit=0)
+    if response.status_code != 200:
+        raise FliksError(f"Fliks answered HTTP {response.status_code}")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise FliksError("Fliks answered with invalid JSON") from exc
+    rows = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise FliksError("Fliks answered with an unexpected media list")
+    found = [
+        {"id": row["id"], "title": str(row.get("title") or f"#{row['id']}")[:300]}
+        for row in rows
+        if isinstance(row, dict) and _int(row.get("id")) is not None
+    ]
+    return sorted(found, key=lambda row: row["title"].casefold())
+
+
 def test_connection():
     """Version (any key), then the rights the chosen mode needs.
 

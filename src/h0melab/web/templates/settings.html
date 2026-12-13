@@ -812,6 +812,17 @@
             <a class="btn btn-secondary" href="{{ url_for('pages.seerr_page') }}">Anfragen</a>
           </div>
           <p class="integration-status hint" id="fliksStatus" role="status" aria-live="polite"></p>
+          <div class="fliks-renumber" id="fliksRenumber">
+            <h3>Für Fliks umbenennen</h3>
+            <p class="hint">Fliks zählt Folgen wie TMDB. Ältere Dateien zählen manchmal anders (One Piece pro Staffel ab 1, andere Serien mit anders geschnittenen Staffeln), dann hält Fliks vorhandene Folgen für fehlend und fragt sie immer wieder an. Hier bekommen solche Dateien TMDBs Nummer: nur das <code>S01E01</code> im Namen (und bei einer anderen Staffel der Staffelordner) ändert sich. Umbenannt wird nur, was eindeutig ist, und erst nach deiner Bestätigung; gelöscht oder überschrieben wird nichts. Danach liest Fliks die Serie neu ein.</p>
+            <label class="field"><span class="field-label">Serie</span><select id="fliksRenumberSeries"><option value="">Serien werden geladen …</option></select></label>
+            <div class="action-row">
+              <button type="button" class="btn btn-secondary" id="fliksRenumberPreview">Vorschau</button>
+              <button type="button" class="btn btn-secondary" id="fliksRenumberAll">Alle Serien prüfen</button>
+            </div>
+            <p class="integration-status hint" id="fliksRenumberStatus" role="status" aria-live="polite"></p>
+            <div id="fliksRenumberResult"></div>
+          </div>
         </section>
         <section class="card">
           <h2 data-i18n="settings.tmdb">TMDB</h2>

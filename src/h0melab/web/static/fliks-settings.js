@@ -59,4 +59,97 @@
   });
 
   load().catch(error => status(error.message));
+
+  /* Renaming older files to TMDB's episode numbers: preview first, then confirm. */
+  const renumberUrl = '/api/integrations/fliks/renumber';
+  const say = message => { el('fliksRenumberStatus').textContent = message; };
+  const result = el('fliksRenumberResult');
+  const why = {title: 'Folgentitel', through: 'durchgehende Zählung'};
+  let series = [];
+
+  async function loadSeries() {
+    const select = el('fliksRenumberSeries');
+    try {
+      series = (await apiFetch(renumberUrl, {timeoutMs: 30000})).series || [];
+      select.innerHTML = series.length
+        ? series.map(row => `<option value="${row.id}">${esc(row.title)}</option>`).join('')
+        : '<option value="">Keine Serien in Fliks</option>';
+    } catch (error) {
+      select.innerHTML = '<option value="">Fliks nicht erreichbar</option>';
+      say(error.message);
+    }
+  }
+
+  const fileList = (label, files) => files.length
+    ? `<details><summary>${esc(label)} (${files.length})</summary><div class="renumber-list"><ul>${
+        files.map(name => `<li>${esc(name)}</li>`).join('')}</ul></div></details>`
+    : '';
+
+  function showPlan(plan) {
+    const rows = plan.changes.map(row => `<tr><td>${esc(row.from)}</td><td>→</td><td>${esc(row.to)}</td>
+      <td>${esc(row.episode)}</td><td>${esc(why[row.reason] || '')}</td></tr>`).join('');
+    result.innerHTML = `
+      <p class="hint"><strong>${esc(plan.title)}</strong>: ${plan.files} Dateien, ${plan.unchanged} passen schon,
+        ${plan.changes.length} bekommen eine neue Nummer.</p>
+      ${rows ? `<div class="renumber-list"><table>${rows}</table></div>` : ''}
+      ${fileList('Nicht zuzuordnen, bleiben wie sie sind', plan.unmatched)}
+      ${fileList('Neuer Name schon vergeben, bleiben wie sie sind', plan.conflicts)}
+      ${fileList('Bitte ansehen: gleiche Nummer wie eine Datei, die umbenannt wird, aber ohne Titel', plan.check)}
+      ${rows ? `<div class="action-row"><button type="button" class="btn btn-primary" id="fliksRenumberApply">
+        ${plan.changes.length} Datei(en) umbenennen</button></div>` : ''}`;
+    const apply = el('fliksRenumberApply');
+    if (!apply) return;
+    apply.addEventListener('click', async () => {
+      if (!confirm(`${plan.changes.length} Datei(en) von ${plan.title} umbenennen? Fliks liest die Serie danach neu ein.`)) return;
+      apply.disabled = true;
+      say('Benenne um …');
+      try {
+        const done = await apiSend(`${renumberUrl}/${plan.media_id}`, 'POST', {token: plan.token});
+        say(`${done.renamed} Datei(en) umbenannt${done.failed.length ? `, ${done.failed.length} nicht (siehe Log)` : ''}. Fliks liest ${plan.title} gleich neu ein.`);
+        await preview(plan.media_id, true);
+      } catch (error) { say(error.message); apply.disabled = false; }
+    });
+  }
+
+  async function preview(mediaId, quiet) {
+    if (!quiet) say('Vergleiche die Dateien mit TMDB …');
+    result.innerHTML = '';
+    const plan = await apiFetch(`${renumberUrl}/${mediaId}`, {timeoutMs: 180000});
+    if (!quiet) say('');
+    showPlan(plan);
+  }
+
+  el('fliksRenumberPreview').addEventListener('click', async () => {
+    const mediaId = el('fliksRenumberSeries').value;
+    if (!mediaId) return;
+    const button = el('fliksRenumberPreview'); button.disabled = true;
+    try { await preview(mediaId); } catch (error) { say(error.message); }
+    finally { button.disabled = false; }
+  });
+
+  el('fliksRenumberAll').addEventListener('click', async () => {
+    const button = el('fliksRenumberAll'); button.disabled = true;
+    result.innerHTML = '';
+    const found = [];
+    let failed = 0;
+    try {
+      for (const [index, row] of series.entries()) {
+        say(`Prüfe ${index + 1} von ${series.length}: ${row.title} …`);
+        try {
+          const plan = await apiFetch(`${renumberUrl}/${row.id}`, {timeoutMs: 180000});
+          if (plan.changes.length) found.push(plan);
+        } catch (error) { failed += 1; }
+      }
+      say(`${series.length} Serien geprüft${failed ? `, ${failed} nicht prüfbar` : ''}. ` +
+        (found.length ? `${found.length} mit Dateien zum Umbenennen:` : 'Alle Dateien passen schon zu Fliks.'));
+      result.innerHTML = found.map(plan => `<div class="action-row"><span>${esc(plan.title)}: ${plan.changes.length} Datei(en)</span>
+        <button type="button" class="btn btn-secondary" data-renumber="${plan.media_id}">Vorschau</button></div>`).join('');
+      result.querySelectorAll('[data-renumber]').forEach(node => node.addEventListener('click', () => {
+        el('fliksRenumberSeries').value = node.dataset.renumber;
+        preview(node.dataset.renumber).catch(error => say(error.message));
+      }));
+    } finally { button.disabled = false; }
+  });
+
+  loadSeries();
 })();
