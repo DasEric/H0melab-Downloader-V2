@@ -254,6 +254,113 @@ def test_grab_without_the_fliks_folder_still_queues(plugin, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Nothing on the sites
+# ---------------------------------------------------------------------------
+NOTHING = "No enabled site offers the requested episodes"
+
+
+def grab_season(method="auto", season=2):
+    return fliks_plugin.grab(
+        {
+            "media_id": 80,
+            "media_type": "series",
+            "tmdb_id": 1405,
+            "season": season,
+            "title": "Dexter",
+            "method": method,
+        }
+    )
+
+
+def queue_item(ref):
+    queue_id = request_of(ref)["queue_id"]
+    return db.get_queue_item(queue_id) if queue_id else None
+
+
+def give_up(ref, message=NOTHING):
+    item = queue_item(ref)
+    return fliks_plugin.nothing_on_sites(item, request_of(ref), message)
+
+
+@pytest.fixture
+def pipeline(monkeypatch, tmp_path):
+    """The Seerr pipeline up to the episode lists; no site lists an episode."""
+    from h0melab.web import media_targets, seerr_files, seerr_inventory
+
+    monkeypatch.setattr(tmdb, "identity_details", lambda *a: dict(SERIES))
+    monkeypatch.setattr(
+        tmdb,
+        "season_details",
+        lambda tmdb_id, number: {
+            "episodes": [{"episode_number": 1, "name": "", "air_date": ""}]
+        },
+    )
+    monkeypatch.setattr(media_targets, "resolve", lambda kind: (1, tmp_path, 0))
+    monkeypatch.setattr(seerr_inventory, "discover", lambda *a: None)
+    monkeypatch.setattr(seerr_files, "adopt_existing", lambda *a, **k: None)
+    monkeypatch.setattr(
+        seerr_processing,
+        "candidates",
+        lambda identity: [{"url": "https://s.to/serie/dexter", "source": "sto"}],
+    )
+    monkeypatch.setattr(seerr_matching, "rank_candidates", lambda i, hits: hits)
+    monkeypatch.setattr(seerr_processing, "episode_rows", lambda hit, seasons: [])
+
+
+def test_an_automatic_grab_the_sites_cannot_serve_leaves_no_queue_entry(
+    plugin, pipeline
+):
+    ref = grab_season()
+    item = queue_item(ref)
+    assert seerr_processing.prepare(item) is False
+    assert db.get_queue_item(item["id"]) is None
+    assert request_of(ref)["status"] == "failed"
+    entry = only(fliks_plugin.transfers())
+    assert entry["state"] == "failed"
+    assert entry["error"] == NOTHING
+
+
+def test_a_release_picked_by_hand_still_waits_for_a_review(plugin, pipeline):
+    ref = grab_season(method="manual")
+    item = queue_item(ref)
+    assert seerr_processing.prepare(item) is False
+    assert db.get_queue_item(item["id"])["pause_requested"] == 1
+    assert request_of(ref)["status"] == "manual_review"
+
+
+def test_the_sweep_finds_nothing_for_a_while(plugin, sites):
+    ref = grab_season()
+    assert give_up(ref)
+    assert fliks_plugin.search("series", 1405, 2) == []
+    assert sites == []
+    with pytest.raises(fliks_plugin.NothingNew):
+        grab_season()
+    # Other seasons and a release picked by hand are not held back.
+    assert fliks_plugin.search("series", 1405, 1)
+    assert grab_season(method="manual")
+
+
+def test_the_title_is_found_again_later(plugin, sites):
+    assert give_up(grab_season())
+    with db.session() as conn:
+        conn.execute("UPDATE fliks_unavailable SET until=?", (time.time() - 1,))
+    assert fliks_plugin.search("series", 1405, 2)
+    assert grab_season()
+
+
+@pytest.mark.parametrize("message", ["Requested season has no verified episodes"])
+def test_other_problems_still_wait_for_a_review(plugin, message):
+    assert not give_up(grab_season(), message)
+
+
+def test_a_paused_or_cancelled_grab_is_left_to_the_user(plugin):
+    ref = grab_season()
+    set_state(ref, "checking", pause_requested=1)
+    assert not give_up(ref)
+    assert queue_item(ref) is not None
+
+
+# ---------------------------------------------------------------------------
 # Transfers
 # ---------------------------------------------------------------------------
 def test_new_transfer_is_queued(plugin):

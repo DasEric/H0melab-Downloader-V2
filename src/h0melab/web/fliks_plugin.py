@@ -39,6 +39,15 @@ IMPORT_CHECK_SECONDS = 15
 IMPORT_TIMEOUT_SECONDS = 3 * 3600
 # Finished transfers stay in the list this long, so the plugin sees how they ended.
 KEEP_FINISHED_SECONDS = 24 * 3600
+# Fliks' own sweep asks again and again for what it misses. A title the sites
+# could not serve finds nothing for this long, so the sweep stops grabbing it.
+# The sweep runs every 12 hours: a day keeps the next run from just missing it.
+UNAVAILABLE_SECONDS = 24 * 3600
+# The pipeline's verdicts that mean "the sites have none of the missing files".
+NOTHING_ON_SITES = (
+    "No enabled site offers the requested episodes",
+    "No matching source found on any enabled site",
+)
 REF_PATTERN = re.compile(r"h0melab-(\d{1,10})")
 METHODS = ("auto", "manual", "rss")
 ANNOUNCED = ("imported", "failed")
@@ -59,6 +68,10 @@ class InFlight(PluginError):
     """A download of the same title and season is already under way."""
 
 
+class NothingNew(PluginError):
+    """The sites lately had none of the missing files of this title."""
+
+
 def schema(conn):
     seerr.schema(conn)
     conn.execute("""CREATE TABLE IF NOT EXISTS fliks_transfers (
@@ -69,6 +82,10 @@ def schema(conn):
         announced TEXT NOT NULL DEFAULT '', import_since REAL NOT NULL DEFAULT 0,
         import_checked REAL NOT NULL DEFAULT 0, import_state TEXT NOT NULL DEFAULT '',
         import_error TEXT NOT NULL DEFAULT '')""")
+    # season -1: a movie.
+    conn.execute("""CREATE TABLE IF NOT EXISTS fliks_unavailable (
+        media_type TEXT NOT NULL, tmdb_id INTEGER NOT NULL, season INTEGER NOT NULL,
+        until REAL NOT NULL, PRIMARY KEY (media_type, tmdb_id, season))""")
 
 
 def enabled():
@@ -84,6 +101,70 @@ def transfer_id(ref):
     if not match or not 1 <= int(match.group(1)) <= MAX_TRANSFER_ID:
         raise UnknownTransfer("Unknown transfer")
     return int(match.group(1))
+
+
+def unavailable(kind, tmdb_id, season):
+    """True while the sites lately had none of the missing files of this title."""
+    with db.session() as conn:
+        schema(conn)
+        row = conn.execute(
+            "SELECT until FROM fliks_unavailable WHERE media_type=? AND tmdb_id=? AND season=?",
+            (kind, tmdb_id, -1 if season is None else season),
+        ).fetchone()
+    return row is not None and row["until"] > time.time()
+
+
+def nothing_on_sites(item, request, message):
+    """An automatic Fliks grab the sites cannot serve ends quietly.
+
+    Fliks' sweep grabs every season it misses episodes of, also those the sites
+    do not have (no German dub yet, an episode no site lists). Such a grab leaves
+    no paused entry in the queue: the transfer fails with the reason, which Fliks
+    shows, and the title finds nothing for a while. A release picked by hand in
+    Fliks stays for a review, as before. Returns True when the grab was ended.
+    """
+    payload = request["payload"]
+    if payload.get("event") != "FLIKS_PLUGIN_GRAB" or message not in NOTHING_ON_SITES:
+        return False
+    tid = payload.get("fliks_request_id")
+    with db.session() as conn:
+        schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        transfer = conn.execute(
+            "SELECT method FROM fliks_transfers WHERE id=?", (tid,)
+        ).fetchone()
+        if transfer is None or transfer["method"] == "manual":
+            return False
+        removed = conn.execute(
+            "DELETE FROM download_queue WHERE id=? AND status IN ('queued','running') "
+            "AND cancel_requested=0 AND pause_requested=0",
+            (item["id"],),
+        ).rowcount
+        if not removed:
+            # Cancelled or paused meanwhile: the user's action stands.
+            return False
+        conn.execute(
+            "UPDATE seerr_requests SET status='failed',error=?,updated=? WHERE request_id=?",
+            (message, time.time(), request["request_id"]),
+        )
+        season = (payload.get("seasons") or [None])[0]
+        conn.execute(
+            "INSERT OR REPLACE INTO fliks_unavailable(media_type,tmdb_id,season,until) "
+            "VALUES (?,?,?,?)",
+            (
+                payload["media_type"],
+                payload["tmdb_id"],
+                -1 if season is None else season,
+                time.time() + UNAVAILABLE_SECONDS,
+            ),
+        )
+    logger.info(
+        "Fliks transfer %s: %s; not in the queue, found again in %d h",
+        ref_of(tid),
+        message,
+        UNAVAILABLE_SECONDS // 3600,
+    )
+    return True
 
 
 def _int(value, label, minimum=1, maximum=2147483647):
@@ -123,6 +204,8 @@ def search(media_type, tmdb_id, season=None):
         season = _int(season, "season", 0, 10000)
     if kind == "movie":
         season = None
+    if unavailable(kind, tmdb_id, season):
+        return []
     if not tmdb.configured():
         raise PluginError("TMDB is not configured in the downloader")
     key = (kind, tmdb_id)
@@ -209,6 +292,8 @@ def grab(data):
     url = data.get("url") if isinstance(data.get("url"), str) else ""
     method = data.get("method") if data.get("method") in METHODS else "auto"
     source = data.get("source_name") if isinstance(data.get("source_name"), str) else ""
+    if method != "manual" and unavailable(kind, tmdb_id, season):
+        raise NothingNew("The sites lately had none of the missing files")
     folder = None
     try:
         folder = fliks._folder(fliks.media_details(media_id).get("folderName"))

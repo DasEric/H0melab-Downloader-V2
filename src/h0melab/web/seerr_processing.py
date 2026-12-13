@@ -612,4 +612,11 @@ def prepare(item):
             if type(exc) is ReviewRequired
             else "Provider verification failed; retry or review the request"
         )
+        if type(exc) is ReviewRequired and payload.get("source") == "fliks":
+            from . import fliks_plugin
+
+            if not stopped(item) and fliks_plugin.nothing_on_sites(
+                item, request, message
+            ):
+                return False
         return review(item, message)
