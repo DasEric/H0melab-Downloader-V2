@@ -507,13 +507,13 @@ def test_remembered_hits_are_capped(monkeypatch):
     assert [k[1] for k in fliks_catalog._seen] == ["b", "c"]
 
 
-def test_incomplete_search_is_503_over_http(client, setup, monkeypatch):
+def test_incomplete_search_is_never_repeated_by_fliks(client, setup, monkeypatch):
     def broken(path, params):
         raise fliks_catalog.Incomplete("still answering")
 
     monkeypatch.setattr(fliks_catalog, "relay", broken)
     response = client.get(f"{URL}?path=/search/tv&query=dark")
-    assert response.status_code == 503
+    assert response.status_code == 425
 
 
 # ---------------------------------------------------------------------------
@@ -745,13 +745,22 @@ def test_relay_over_http(client, setup):
     assert response.get_json()["path"] == "/movie/157336"
 
 
-def test_relay_keeps_status_and_retry(client, setup, monkeypatch):
-    monkeypatch.setattr(
-        tmdb, "raw", lambda path, params: (429, {"status_code": 25}, "4")
-    )
+@pytest.mark.parametrize(("status", "answered"), [(429, 425), (503, 425), (404, 404)])
+def test_relay_keeps_the_status_unless_fliks_would_repeat_it(
+    client, setup, monkeypatch, status, answered
+):
+    monkeypatch.setattr(tmdb, "raw", lambda path, params: (status, {"x": 1}, "4"))
     response = client.get(f"{URL}?path=/movie/1")
-    assert response.status_code == 429
-    assert response.headers["Retry-After"] == "4"
+    assert response.status_code == answered
+    assert "Retry-After" not in response.headers
+
+
+def test_an_unreachable_tmdb_is_never_repeated_by_fliks(client, setup, monkeypatch):
+    def down(path, params):
+        raise tmdb.TMDBTransientError("TMDB request failed")
+
+    monkeypatch.setattr(tmdb, "raw", down)
+    assert client.get(f"{URL}?path=/movie/1").status_code == 425
 
 
 def test_relay_refuses_other_paths_over_http(client, setup):

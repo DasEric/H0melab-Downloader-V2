@@ -84,7 +84,7 @@ class RelayError(ValueError):
 class Incomplete(RuntimeError):
     """A search found nothing before its deadline while sites were still answering.
 
-    Answered as 503: Fliks keeps an empty answer 10 minutes but not an error, so
+    Answered as an error: Fliks keeps an empty answer 10 minutes but not an error, so
     the same search asked again finds what the late sites sent meanwhile.
     """
 

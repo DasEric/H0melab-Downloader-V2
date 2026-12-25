@@ -52,6 +52,13 @@ def register(bp):
     )
 
 
+# Fliks repeats a call answered 429 or 503 by itself. Fliks 7.8.0 loses count when
+# such a repeat is cut off (the next letter typed, its 3 s search limit) and then
+# holds back every later call to the downloader until Fliks is restarted. 425 (Too
+# Early) is an error Fliks neither repeats nor counts as an outage.
+RETRY_LATER = 425
+
+
 def _plugin_off():
     if not fliks_plugin.enabled():
         return jsonify(
@@ -78,7 +85,7 @@ def fliks_plugin_search():
         return jsonify(error=str(exc)), 400
     except fliks_plugin.SearchRunning as exc:
         logger.warning("Fliks plugin search is slow: %s", exc)
-        return jsonify(error=str(exc)), 503
+        return jsonify(error=str(exc)), RETRY_LATER
     except Exception:
         logger.exception("Fliks plugin search failed")
         return jsonify(error="Search failed"), 502
@@ -92,20 +99,18 @@ def fliks_plugin_tmdb():
         return off
     params = {k: v for k, v in request.args.items() if k != "path"}
     try:
-        status, body, retry = fliks_catalog.relay(request.args.get("path"), params)
+        status, body, _retry = fliks_catalog.relay(request.args.get("path"), params)
     except fliks_catalog.RelayError as exc:
         return jsonify(error=str(exc)), 400
-    except fliks_catalog.Incomplete as exc:
-        return jsonify(status_message=str(exc)), 503
-    except tmdb.TMDBError as exc:
-        return jsonify(status_message=str(exc)), 503
+    except (fliks_catalog.Incomplete, tmdb.TMDBError) as exc:
+        return jsonify(status_message=str(exc)), RETRY_LATER
     except Exception:
         logger.exception("Fliks TMDB relay failed")
         return jsonify(status_message="Relay failed"), 502
     response = jsonify(body if body is not None else {})
+    if status in (429, 503):
+        status = RETRY_LATER
     response.status_code = status if 200 <= status < 600 else 502
-    if retry:
-        response.headers["Retry-After"] = retry
     return response
 
 

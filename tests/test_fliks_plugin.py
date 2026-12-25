@@ -159,7 +159,7 @@ def test_a_slow_search_is_answered_in_time_and_joined_by_the_next(
     url = f"{BASE}/search?media_type=movie&tmdb_id=157336"
     try:
         for _ in range(3):
-            assert client.get(url).status_code == 503
+            assert client.get(url).status_code == 425
     finally:
         release.set()
     monkeypatch.setattr(fliks_plugin, "SEARCH_WAIT_SECONDS", 10)
