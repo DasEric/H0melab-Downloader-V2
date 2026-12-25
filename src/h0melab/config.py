@@ -107,6 +107,11 @@ LULUVDO_USER_AGENT = (
     "Mozilla/5.0 (Android 15; Mobile; rv:132.0) Gecko/132.0 Firefox/132.0"
 )
 
+# DNS over HTTPS for the sites. A request's own `timeout` does not cover the DNS
+# lookup, and without one here a Cloudflare connection that stops answering blocks
+# the lookup, and every other thread asking for the same host, forever.
+DOH_RESOLVER = "doh+cloudflare://?timeout=3&retries=1"
+
 # TODO:
 # This is so fucking annoying because using GLOBAL_SESSION anywhere in the
 # codebase ends up importing basically every module, so even a simple fetch
@@ -116,7 +121,7 @@ LULUVDO_USER_AGENT = (
 # in another branch, but for now I just have to sit through the import time
 # every run, even though the actual fetch only takes about a second
 GLOBAL_SESSION = Session(
-    resolver=["doh+cloudflare://"],
+    resolver=[DOH_RESOLVER],
     disable_http3=True,
     multiplexed=False,
     headers={

@@ -1,3 +1,4 @@
+import threading
 import time
 
 import pytest
@@ -37,8 +38,10 @@ HITS = [
 @pytest.fixture(autouse=True)
 def clean_cache():
     fliks_plugin._search_cache.clear()
+    fliks_plugin._searches.clear()
     yield
     fliks_plugin._search_cache.clear()
+    fliks_plugin._searches.clear()
 
 
 @pytest.fixture
@@ -139,6 +142,41 @@ def test_search_is_cached_for_every_season(plugin, sites):
     results = fliks_plugin.search("series", 1405, 2)
     assert sites == [1405]
     assert results[0]["title"].startswith("Dexter (2006) S02 [")
+
+
+def test_a_slow_search_is_answered_in_time_and_joined_by_the_next(
+    client, plugin, sites, monkeypatch
+):
+    release, asked = threading.Event(), []
+
+    def slow(identity):
+        asked.append(identity["tmdb_id"])
+        release.wait(10)
+        return [dict(hit) for hit in HITS]
+
+    monkeypatch.setattr(seerr_processing, "candidates", slow)
+    monkeypatch.setattr(fliks_plugin, "SEARCH_WAIT_SECONDS", 0.05)
+    url = f"{BASE}/search?media_type=movie&tmdb_id=157336"
+    try:
+        for _ in range(3):
+            assert client.get(url).status_code == 503
+    finally:
+        release.set()
+    monkeypatch.setattr(fliks_plugin, "SEARCH_WAIT_SECONDS", 10)
+    assert client.get(url).get_json()["results"]
+    assert asked == [157336]
+
+
+def test_a_failed_search_is_not_kept(plugin, sites, monkeypatch):
+    def broken(identity):
+        raise seerr_processing.ProviderSearchUnavailable("down")
+
+    works = seerr_processing.candidates
+    monkeypatch.setattr(seerr_processing, "candidates", broken)
+    with pytest.raises(seerr_processing.ProviderSearchUnavailable):
+        fliks_plugin.search("movie", 157336)
+    monkeypatch.setattr(seerr_processing, "candidates", works)
+    assert fliks_plugin.search("movie", 157336)
 
 
 def test_a_season_tmdb_does_not_know_finds_nothing(plugin, sites):

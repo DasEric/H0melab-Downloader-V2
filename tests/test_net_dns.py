@@ -194,3 +194,16 @@ def test_curl_cffi_requests_get_the_providers_doh(monkeypatch):
         assert calls == [], "an explicit per-request DoH URL wins"
     finally:
         curl_session.set_curl_options = original_name
+
+
+def test_the_site_sessions_limit_their_dns_lookups():
+    """Without a limit, one dead DoH connection blocks every thread for good."""
+    from h0melab.config import GLOBAL_SESSION
+    from h0melab.models.s_to.http import _new_session
+
+    for session in (GLOBAL_SESSION, _new_session()):
+        doh = [r for r in session.resolver._unconstrained if hasattr(r, "_pool")]
+        assert doh
+        for resolver in doh:
+            assert resolver._pool.timeout.connect_timeout == 3
+            assert resolver._pool.timeout.read_timeout == 3

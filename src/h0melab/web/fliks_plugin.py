@@ -18,6 +18,7 @@ becomes available at once. Every call comes from the plugin with a downloader
 API key; nothing here talks to the plugin.
 """
 
+import concurrent.futures
 import json
 import re
 import threading
@@ -33,6 +34,8 @@ logger = get_logger(__name__)
 REQUEST_OFFSET = 1_500_000_000
 MAX_TRANSFER_ID = 2147483647 - REQUEST_OFFSET
 SEARCH_CACHE_SECONDS = 30 * 60
+# The plugin gives up after 120 s; answer before that.
+SEARCH_WAIT_SECONDS = 100
 IMPORT_CHECK_SECONDS = 15
 # A season can take Fliks a while to read, longer while it still analyses earlier
 # imports and refuses the rescan: past this, the import is reported failed.
@@ -54,10 +57,18 @@ ANNOUNCED = ("imported", "failed")
 
 _search_cache = {}
 _search_lock = threading.Lock()
+_searches = {}
+_search_executor = concurrent.futures.ThreadPoolExecutor(
+    max_workers=4, thread_name_prefix="h0melab-fliks-search"
+)
 
 
 class PluginError(ValueError):
     """A request the plugin may correct; the message is safe to show."""
+
+
+class SearchRunning(RuntimeError):
+    """The sites are still being searched; asking again picks up that search."""
 
 
 class UnknownTransfer(PluginError):
@@ -189,6 +200,38 @@ def _kind(value):
 # ---------------------------------------------------------------------------
 # Search
 # ---------------------------------------------------------------------------
+def _find(kind, tmdb_id):
+    """(identity, ranked hits) of a title, and keeps them for the next search."""
+    from . import seerr_matching, tmdb
+    from .seerr_processing import candidates
+
+    identity = tmdb.identity_details(kind, tmdb_id)
+    ranked = seerr_matching.rank_candidates(identity, candidates(identity))
+    with _search_lock:
+        _search_cache[(kind, tmdb_id)] = (time.time(), identity, ranked)
+    return identity, ranked
+
+
+def _find_shared(kind, tmdb_id):
+    """`_find`, once per title at a time and waited for SEARCH_WAIT_SECONDS at most.
+
+    Fliks asks again for a title that took too long. Joining the running search
+    keeps those repeats from piling up until no server thread is left.
+    """
+    key = (kind, tmdb_id)
+    with _search_lock:
+        future = _searches.get(key)
+        if future is None or future.done():
+            future = _searches[key] = _search_executor.submit(_find, kind, tmdb_id)
+    done, _ = concurrent.futures.wait([future], timeout=SEARCH_WAIT_SECONDS)
+    if not done:
+        raise SearchRunning("The sites are still being searched, try again later")
+    with _search_lock:
+        if _searches.get(key) is future:
+            del _searches[key]
+    return future.result()
+
+
 def search(media_type, tmdb_id, season=None):
     """The sources the pipeline would take for this title, best first.
 
@@ -196,7 +239,6 @@ def search(media_type, tmdb_id, season=None):
     A season that TMDB does not list for the series finds nothing.
     """
     from . import media, seerr_matching, tmdb
-    from .seerr_processing import candidates
 
     kind = _kind(media_type)
     tmdb_id = _int(tmdb_id, "TMDB id")
@@ -214,10 +256,7 @@ def search(media_type, tmdb_id, season=None):
     if cached and time.time() - cached[0] < SEARCH_CACHE_SECONDS:
         identity, ranked = cached[1], cached[2]
     else:
-        identity = tmdb.identity_details(kind, tmdb_id)
-        ranked = seerr_matching.rank_candidates(identity, candidates(identity))
-        with _search_lock:
-            _search_cache[key] = (time.time(), identity, ranked)
+        identity, ranked = _find_shared(kind, tmdb_id)
     if season is not None and season not in {
         row["season_number"] for row in identity.get("seasons") or []
     }:

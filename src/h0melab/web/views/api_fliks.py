@@ -76,6 +76,9 @@ def fliks_plugin_search():
         )
     except fliks_plugin.PluginError as exc:
         return jsonify(error=str(exc)), 400
+    except fliks_plugin.SearchRunning as exc:
+        logger.warning("Fliks plugin search is slow: %s", exc)
+        return jsonify(error=str(exc)), 503
     except Exception:
         logger.exception("Fliks plugin search failed")
         return jsonify(error="Search failed"), 502

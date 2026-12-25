@@ -259,6 +259,11 @@ def _wire_captcha_hooks():
     captcha._on_captcha_end = db.clear_captcha_url
 
 
+# waitress' default of 4 is used up by four slow site searches, and then nothing
+# answers any more, the panel and Fliks' queue sync included.
+SERVER_THREADS = 16
+
+
 def start_web_ui(
     host="127.0.0.1",
     port=DEFAULT_PORT,
@@ -296,4 +301,4 @@ def start_web_ui(
     else:
         from waitress import serve
 
-        serve(app, host=host, port=port)
+        serve(app, host=host, port=port, threads=SERVER_THREADS)
