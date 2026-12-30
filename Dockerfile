@@ -150,8 +150,9 @@ USER h0melab
 
 EXPOSE 8080
 
-# This command will be inherited by the final stage
-CMD ["sh", "-c", "Xvfb :99 -screen 0 1280x720x24 -nolisten tcp & sleep 1 && exec h0melab-downloader"]
+# This command will be inherited by the final stage. A restarted container keeps
+# /tmp: with the old lock Xvfb refuses to start and the captcha browser has no display.
+CMD ["sh", "-c", "rm -f /tmp/.X99-lock; Xvfb :99 -screen 0 1280x720x24 -nolisten tcp & sleep 1 && exec h0melab-downloader"]
 
 
 # ==========================================
@@ -177,4 +178,4 @@ USER h0melab
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "Xvfb :99 -screen 0 1280x720x24 -nolisten tcp & sleep 1 && exec h0melab-downloader"]
+CMD ["sh", "-c", "rm -f /tmp/.X99-lock; Xvfb :99 -screen 0 1280x720x24 -nolisten tcp & sleep 1 && exec h0melab-downloader"]

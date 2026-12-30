@@ -7,7 +7,14 @@ endpoints the H0melab plugin inside Fliks calls with a downloader API key.
 from flask import jsonify, request
 
 from ...logger import get_logger
-from .. import fliks, fliks_catalog, fliks_plugin, fliks_renumber, tmdb
+from .. import (
+    fliks,
+    fliks_catalog,
+    fliks_plugin,
+    fliks_renumber,
+    seerr_processing,
+    tmdb,
+)
 
 logger = get_logger(__name__)
 
@@ -85,6 +92,11 @@ def fliks_plugin_search():
         return jsonify(error=str(exc)), 400
     except fliks_plugin.SearchRunning as exc:
         logger.warning("Fliks plugin search is slow: %s", exc)
+        return jsonify(error=str(exc)), RETRY_LATER
+    except seerr_processing.ProviderSearchUnavailable as exc:
+        # One site is down or refuses: no fault of the downloader, and after a 502
+        # Fliks holds back its searches for other titles too.
+        logger.warning("Fliks plugin search is incomplete: %s", exc)
         return jsonify(error=str(exc)), RETRY_LATER
     except Exception:
         logger.exception("Fliks plugin search failed")

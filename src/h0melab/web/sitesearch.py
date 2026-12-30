@@ -134,7 +134,8 @@ def search(site, keyword):
     try:
         raw = query(keyword)
     except MoflixResponseError as exc:
-        logger.warning("Search on %s failed", site)
+        # These messages are written by the client: no URL, title or token in them.
+        logger.warning("Search on %s failed: %s", site, exc)
         return SearchResults(error=str(exc))
     except Exception:
         logger.warning("Search on %s failed", site)

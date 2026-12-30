@@ -19,6 +19,7 @@ API key; nothing here talks to the plugin.
 """
 
 import concurrent.futures
+import copy
 import json
 import re
 import threading
@@ -202,14 +203,50 @@ def _kind(value):
 # ---------------------------------------------------------------------------
 def _find(kind, tmdb_id):
     """(identity, ranked hits) of a title, and keeps them for the next search."""
-    from . import seerr_matching, tmdb
-    from .seerr_processing import candidates
+    from . import tmdb
 
     identity = tmdb.identity_details(kind, tmdb_id)
-    ranked = seerr_matching.rank_candidates(identity, candidates(identity))
-    with _search_lock:
-        _search_cache[(kind, tmdb_id)] = (time.time(), identity, ranked)
+    ranked, _hits = _ask_sites(kind, tmdb_id, identity)
     return identity, ranked
+
+
+def _ask_sites(kind, tmdb_id, identity):
+    """(ranked hits, all hits) of a title, kept for its other seasons."""
+    from . import seerr_matching
+    from .seerr_processing import candidates
+
+    hits = candidates(identity)
+    ranked = seerr_matching.rank_candidates(identity, hits)
+    now = time.time()
+    with _search_lock:
+        for key, kept in list(_search_cache.items()):
+            if now - kept[0] >= SEARCH_CACHE_SECONDS:
+                del _search_cache[key]
+        _search_cache[(kind, tmdb_id)] = (now, identity, ranked, hits)
+    return ranked, hits
+
+
+def site_hits(identity):
+    """The search hits the pipeline checks a grab against.
+
+    One search opens the page of every hit on every site. Fliks' sweep grabs each
+    missing season on its own, right after it searched the title, so asking again
+    per season only makes the sites refuse. A search that could not read a site
+    or a hit is not reused: the check is the second chance.
+    """
+    kind, tmdb_id = identity["media_type"], identity["tmdb_id"]
+    with _search_lock:
+        cached = _search_cache.get((kind, tmdb_id))
+    if (
+        cached
+        and time.time() - cached[0] < SEARCH_CACHE_SECONDS
+        and not getattr(cached[3], "incomplete", False)
+        and not any(hit.get("metadata_error") for hit in cached[3])
+    ):
+        hits = cached[3]
+    else:
+        _ranked, hits = _ask_sites(kind, tmdb_id, identity)
+    return copy.deepcopy(hits)
 
 
 def _find_shared(kind, tmdb_id):
@@ -358,7 +395,9 @@ def grab(data):
         "fliks_request_id": transfer,
         "fliks_media_id": media_id,
         "fliks_folder": folder,
-        "request_key": f"fliks-plugin:{ref}",
+        # The queue takes a release picked by hand as a download from the start;
+        # everything else is a check until files are found (db._FLIKS_CHECK).
+        "request_key": f"fliks-{'pick' if method == 'manual' else 'plugin'}:{ref}",
         "request_id": REQUEST_OFFSET + transfer,
         "media_type": kind,
         "tmdb_id": tmdb_id,

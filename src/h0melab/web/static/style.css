@@ -3440,6 +3440,13 @@ details.advanced summary:hover {
   margin-bottom: 18px;
 }
 
+.queue-checks {
+  margin-bottom: 14px;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 .queue-section-title {
   display: flex;
   align-items: center;

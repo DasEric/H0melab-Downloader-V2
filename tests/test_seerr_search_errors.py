@@ -191,6 +191,43 @@ def test_partial_search_without_verified_match_still_retries(monkeypatch, hits):
         )
 
 
+def test_a_search_reports_whether_every_site_answered(monkeypatch):
+    identity = {"media_type": "movie", "title": "Rheingold", "release_year": 2022}
+    hit = {**identity, "url": "https://working/movie"}
+    monkeypatch.setattr(sitesearch, "sites_for", lambda kind: ["first", "second"])
+    monkeypatch.setattr(
+        seerr_processing.settings_store, "site_enabled", lambda site: True
+    )
+    monkeypatch.setattr(
+        seerr_processing.seerr_matching,
+        "enrich_candidate",
+        lambda candidate: dict(candidate),
+    )
+    broken = set()
+    monkeypatch.setattr(
+        sitesearch,
+        "search",
+        lambda site, title: (
+            sitesearch.SearchResults(error="unavailable") if site in broken else [hit]
+        ),
+    )
+    assert seerr_processing.candidates(identity).incomplete is False
+    broken.add("second")
+    assert seerr_processing.candidates(identity).incomplete is True
+
+
+def test_a_moflix_failure_names_its_reason_in_the_log(monkeypatch, caplog):
+    from h0melab.models.moflix_stream.client import MoflixResponseError
+
+    def refuse(keyword):
+        raise MoflixResponseError("Moflix request failed (HTTP 429).")
+
+    monkeypatch.setitem(sitesearch.SITE_SEARCH, "moflix", refuse)
+    assert sitesearch.search("moflix", "Example").error
+    assert "Search on moflix failed: Moflix request failed (HTTP 429)." in caplog.text
+    assert "Example" not in caplog.text
+
+
 def test_original_title_search_can_recover(monkeypatch):
     identity = {
         "media_type": "movie",

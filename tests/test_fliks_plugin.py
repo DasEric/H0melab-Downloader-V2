@@ -179,6 +179,60 @@ def test_a_failed_search_is_not_kept(plugin, sites, monkeypatch):
     assert fliks_plugin.search("movie", 157336)
 
 
+def test_an_unreachable_site_does_not_hold_back_other_searches(
+    client, plugin, sites, monkeypatch, caplog
+):
+    """Fliks counts a 502 as an outage and then skips titles the sites do have."""
+
+    def broken(identity):
+        raise seerr_processing.ProviderSearchUnavailable("Provider search failed")
+
+    monkeypatch.setattr(seerr_processing, "candidates", broken)
+    response = client.get(f"{BASE}/search?media_type=movie&tmdb_id=157336")
+    assert response.status_code == 425
+    assert response.get_json() == {"error": "Provider search failed"}
+    assert "Traceback" not in caplog.text
+
+
+def test_every_season_is_checked_against_one_site_search(plugin, sites):
+    fliks_plugin.search("series", 1405, 1)
+    for _season in (1, 2):
+        hits = fliks_plugin.site_hits(dict(SERIES))
+        assert [hit["url"] for hit in hits] == [hit["url"] for hit in HITS]
+        hits[0]["url"] = "changed by the pipeline"
+    assert sites == [1405]
+
+
+def test_the_checks_share_a_search_when_the_sweeps_is_too_old(plugin, sites):
+    fliks_plugin.search("series", 1405, 1)
+    kept = fliks_plugin._search_cache[("tv", 1405)]
+    old = time.time() - fliks_plugin.SEARCH_CACHE_SECONDS
+    fliks_plugin._search_cache[("tv", 1405)] = (old, *kept[1:])
+    fliks_plugin._search_cache[("tv", 1)] = (old, *kept[1:])
+    for _season in (1, 2):
+        assert fliks_plugin.site_hits(dict(SERIES))
+    assert sites == [1405, 1405]
+    assert list(fliks_plugin._search_cache) == [("tv", 1405)], "old ones are dropped"
+
+
+@pytest.mark.parametrize("problem", ["site", "hit"])
+def test_a_search_with_gaps_is_not_reused(plugin, sites, monkeypatch, problem):
+    asked = []
+
+    def candidates(identity):
+        asked.append(identity["tmdb_id"])
+        hits = seerr_processing.SiteHits(dict(hit) for hit in HITS)
+        hits.incomplete = problem == "site"
+        if problem == "hit":
+            hits[1]["metadata_error"] = "Provider metadata could not be verified"
+        return hits
+
+    monkeypatch.setattr(seerr_processing, "candidates", candidates)
+    fliks_plugin.search("series", 1405, 1)
+    assert fliks_plugin.site_hits(dict(SERIES))
+    assert asked == [1405, 1405]
+
+
 def test_a_season_tmdb_does_not_know_finds_nothing(plugin, sites):
     assert fliks_plugin.search("series", 1405, 9) == []
 
@@ -310,13 +364,13 @@ def grab_season(method="auto", season=2):
     )
 
 
-def queue_item(ref):
+def item_of(ref):
     queue_id = request_of(ref)["queue_id"]
     return db.get_queue_item(queue_id) if queue_id else None
 
 
 def give_up(ref, message=NOTHING):
-    item = queue_item(ref)
+    item = item_of(ref)
     return fliks_plugin.nothing_on_sites(item, request_of(ref), message)
 
 
@@ -349,7 +403,7 @@ def test_an_automatic_grab_the_sites_cannot_serve_leaves_no_queue_entry(
     plugin, pipeline
 ):
     ref = grab_season()
-    item = queue_item(ref)
+    item = item_of(ref)
     assert seerr_processing.prepare(item) is False
     assert db.get_queue_item(item["id"]) is None
     assert request_of(ref)["status"] == "failed"
@@ -358,9 +412,24 @@ def test_an_automatic_grab_the_sites_cannot_serve_leaves_no_queue_entry(
     assert entry["error"] == NOTHING
 
 
+def test_the_sweeps_seasons_ask_the_sites_once(plugin, pipeline, monkeypatch):
+    asked, found = [], seerr_processing.candidates
+
+    def candidates(identity):
+        asked.append(identity["tmdb_id"])
+        return found(identity)
+
+    monkeypatch.setattr(seerr_processing, "candidates", candidates)
+    refs = [grab_season(season=number) for number in (1, 2)]
+    for ref in refs:
+        assert seerr_processing.prepare(item_of(ref)) is False
+        assert request_of(ref)["error"] == NOTHING
+    assert asked == [1405]
+
+
 def test_a_release_picked_by_hand_still_waits_for_a_review(plugin, pipeline):
     ref = grab_season(method="manual")
-    item = queue_item(ref)
+    item = item_of(ref)
     assert seerr_processing.prepare(item) is False
     assert db.get_queue_item(item["id"])["pause_requested"] == 1
     assert request_of(ref)["status"] == "manual_review"
@@ -391,11 +460,119 @@ def test_other_problems_still_wait_for_a_review(plugin, message):
     assert not give_up(grab_season(), message)
 
 
+def test_the_sweeps_grabs_are_no_downloads_until_files_are_found(client, plugin):
+    """Fliks' sweep asks for dozens of seasons at once, most without any file."""
+    refs = [grab_season(season=number) for number in (1, 2, 3)]
+    grab_movie()
+    set_state(refs[0], "checking", "running")
+
+    page = client.get("/api/queue?limit=25").get_json()
+    assert page["items"] == [] and page["total"] == 0
+    assert page["counts"]["all"] == 0 and page["counts"]["active"] == 0
+    assert page["checks"] == [
+        {"title": "Dexter", "count": 3},
+        {"title": "Interstellar", "count": 1},
+    ]
+    assert client.get("/api/queue/counts").get_json()["counts"]["active"] == 0
+    # The worker still takes them in order, and the plain API lists every row.
+    assert len(client.get("/api/queue").get_json()["items"]) == 4
+
+    set_state(refs[0], "downloading", "running", total_episodes=12)
+    page = client.get("/api/queue?limit=25").get_json()
+    assert [item["total_episodes"] for item in page["items"]] == [12]
+    assert page["counts"]["active"] == 1
+    assert page["checks"][0] == {"title": "Dexter", "count": 2}
+
+
+def test_a_grab_that_waits_for_the_user_is_in_the_queue(plugin):
+    ref = grab_season()
+    set_state(ref, "manual_review", pause_requested=1)
+    items, total = db.get_queue_page()
+    assert total == 1 and items[0]["id"] == request_of(ref)["queue_id"]
+    assert db.queue_counts()["paused"] == 1
+    assert db.fliks_checks() == []
+
+
+def test_other_requests_stay_in_the_queue_while_they_are_looked_up(plugin):
+    """Only the plugin's grabs move out: a Seerr request was asked for by a person."""
+    seerr.accept(
+        {
+            "request_id": 7,
+            "media_type": "movie",
+            "tmdb_id": 157336,
+            "imdb_id": None,
+            "seasons": [],
+            "title": "Interstellar",
+        }
+    )
+    assert db.get_queue_page()[1] == 1
+    assert db.fliks_checks() == []
+
+
+def test_a_release_picked_by_hand_is_a_download_from_the_start(plugin):
+    grab_season(season=1)
+    picked = grab_season(method="manual", season=2)
+    assert [item["id"] for item in db.get_queue_page()[0]] == [
+        request_of(picked)["queue_id"]
+    ]
+    assert db.claim_next_queued()["id"] == request_of(picked)["queue_id"]
+
+
+def test_a_download_goes_before_the_checks_that_came_first(plugin, queue_item):
+    checks = [request_of(grab_season(season=number))["queue_id"] for number in (1, 2)]
+    download = queue_item("Naruto")
+    order = []
+    while item := db.claim_next_queued():
+        order.append(item["id"])
+        db.set_queue_status(item["id"], "completed")
+    assert order == [download, *checks]
+
+
+def test_a_running_check_steps_back_for_a_download(plugin, pipeline, queue_item):
+    """Looking up a season can take a while: the download does not wait for it."""
+    ref = grab_season()
+    check = db.claim_next_queued()
+    assert check["id"] == item_of(ref)["id"]
+    download = queue_item("Naruto")
+
+    assert seerr_processing.prepare(check) is False
+    assert item_of(ref)["status"] == "queued"
+    assert only(fliks_plugin.transfers())["state"] == "queued"
+    assert db.claim_next_queued()["id"] == download
+
+    # Once nothing else waits, the check runs to its end.
+    db.set_queue_status(download, "completed")
+    assert seerr_processing.prepare(db.claim_next_queued()) is False
+    assert item_of(ref) is None
+    assert request_of(ref)["status"] == "failed"
+
+
+def test_only_a_check_steps_back_and_only_for_a_download(plugin, queue_item):
+    ref = grab_season()
+    check = db.claim_next_queued()["id"]
+    grab_season(season=1)
+    paused = queue_item("Paused")
+    db.pause_queue_item(paused)
+    assert not db.yield_to_download(check), "other checks and paused items can wait"
+    set_state(ref, "downloading", total_episodes=3)
+    queue_item("Naruto")
+    assert not db.yield_to_download(check), "it is a download itself by now"
+
+
+def test_moving_a_download_skips_the_hidden_checks(plugin, queue_item):
+    first = queue_item("A")
+    grab_season()
+    last = queue_item("B")
+    assert db.move_queue_item(last, "up") == (True, None)
+    assert [item["id"] for item in db.get_queue_page()[0]] == [last, first]
+    assert db.move_queue_item(last, "up")[0] is False
+
+
 def test_a_paused_or_cancelled_grab_is_left_to_the_user(plugin):
     ref = grab_season()
     set_state(ref, "checking", pause_requested=1)
     assert not give_up(ref)
-    assert queue_item(ref) is not None
+    assert item_of(ref) is not None
 
 
 # ---------------------------------------------------------------------------

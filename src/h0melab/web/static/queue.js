@@ -16,12 +16,15 @@
   const pagerLabel = document.getElementById("pagerLabel");
   const badge = document.getElementById("queueBadge");
   const clearBtn = document.getElementById("clearCompletedBtn");
+  const checksLine = document.getElementById("queueChecks");
 
   const PAGE_SIZE = 25;
   const POLL = 1500;
   // Long enough for a loaded server, short enough that a wedged request cannot
   // sit there forever holding the poller shut.
   const TIMEOUT = 10000;
+  // Titles the line about Fliks' checks names before it only counts the rest.
+  const CHECKS_NAMED = 5;
 
   const ACTIVE = ["queued", "running"];
 
@@ -127,10 +130,14 @@
       activeProvider && activeProvider !== item.provider
         ? `${item.provider} → ${activeProvider}`
         : item.provider;
-    const counter = t("queue.episode_of", "Episode {current} of {total}", {
-      current: Math.min((item.current_episode || 0) + 1, item.total_episodes),
-      total: item.total_episodes
-    });
+    // A request has no episodes until its sources are known.
+    const lookingUp = isPaused(item) ? null : t("queue.looking_up", "Looking for sources");
+    const counter = item.total_episodes
+      ? t("queue.episode_of", "Episode {current} of {total}", {
+          current: Math.min((item.current_episode || 0) + 1, item.total_episodes),
+          total: item.total_episodes
+        })
+      : lookingUp;
     return [
       item.language,
       item.subtitle_language === "deu"
@@ -391,6 +398,31 @@
     });
   }
 
+  /* What Fliks asked for on its own and the sites are still searched for. Its
+     sweep asks for dozens of seasons at once and most of them end without a
+     file, so they are one line here and a row only once there is a download. */
+  function paintChecks(checks) {
+    checksLine.hidden = !checks.length;
+    if (!checks.length) return;
+    let titles = checks
+      .slice(0, CHECKS_NAMED)
+      .map(({ title, count }) =>
+        count > 1 ? t("queue.checks_seasons", "{title} ({count} seasons)", { title, count }) : title
+      )
+      .join(", ");
+    if (checks.length > CHECKS_NAMED) {
+      titles = t("queue.checks_more", "{titles} and {count} more", {
+        titles,
+        count: checks.length - CHECKS_NAMED
+      });
+    }
+    checksLine.textContent = t(
+      "queue.checks",
+      "Fliks is asking for missing titles, the sites are being searched: {titles}. Only what they really have joins the queue.",
+      { titles }
+    );
+  }
+
   /* ===== Controls ===== */
   function pageCount() {
     return Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -449,6 +481,7 @@
       }
 
       render(data.items || [], data.episode_progress || data.ffmpeg_progress || {});
+      paintChecks(data.checks || []);
       paintControls(data.counts);
       loaded = true;
     } catch (error) {

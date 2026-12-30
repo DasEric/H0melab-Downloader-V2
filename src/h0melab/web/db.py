@@ -766,9 +766,32 @@ _QUEUE_SLIM_COLUMNS = (
 )
 
 
+# A title Fliks asked for by itself, until the pipeline knows what the sites have
+# of it. Fliks' sweep asks for every season it misses episodes of, dozens at once,
+# and most end here without a file. They are questions, not downloads: every real
+# download goes first, and the queue page names them in one line and lists them
+# once there is something to load, or once they wait for the user (paused for a
+# review). A release picked by hand in Fliks has another key and is a download.
+_FLIKS_CHECK = (
+    "(source = 'seerr' AND COALESCE(request_key, '') LIKE 'fliks-plugin:%' "
+    "AND total_episodes = 0 AND status IN ('queued', 'running') "
+    "AND pause_requested = 0 AND cancel_requested = 0)"
+)
+
+
+def fliks_checks():
+    """The titles Fliks asked for that are still being looked up, in queue order."""
+    with session() as conn:
+        return _rows(
+            conn,
+            f"SELECT title, COUNT(*) AS count FROM download_queue WHERE {_FLIKS_CHECK} "
+            "GROUP BY title ORDER BY MIN(position), MIN(id)",
+        )
+
+
 def _queue_filter(status=None, search=None):
     """WHERE clause and params shared by the page query and its count."""
-    clauses = []
+    clauses = [f"NOT {_FLIKS_CHECK}"]
     params = []
 
     if status:
@@ -786,8 +809,7 @@ def _queue_filter(status=None, search=None):
         escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         params.append(f"%{escaped}%")
 
-    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    return where, params
+    return f"WHERE {' AND '.join(clauses)}", params
 
 
 def get_queue_page(status=None, search=None, sort="smart", limit=25, offset=0):
@@ -819,7 +841,7 @@ def queue_counts():
     with session() as conn:
         rows = conn.execute(
             "SELECT status, pause_requested, COUNT(*) AS n FROM download_queue "
-            "GROUP BY status, pause_requested"
+            f"WHERE NOT {_FLIKS_CHECK} GROUP BY status, pause_requested"
         ).fetchall()
 
     counts = {status: 0 for status in _QUEUE_STATUSES}
@@ -880,7 +902,23 @@ def get_next_queued():
         return _row(
             conn,
             "SELECT * FROM download_queue WHERE status = 'queued' AND pause_requested = 0 AND not_before<=CAST(strftime('%s','now') AS REAL) "
-            "ORDER BY position ASC, id ASC LIMIT 1",
+            f"ORDER BY {_FLIKS_CHECK}, position ASC, id ASC LIMIT 1",
+        )
+
+
+def yield_to_download(queue_id):
+    """Put a running Fliks check back when a real download waits; True if it was."""
+    with session() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return bool(
+            conn.execute(
+                "UPDATE download_queue SET status='queued',started_at=NULL "
+                f"WHERE id=? AND status='running' AND {_FLIKS_CHECK} "
+                "AND EXISTS (SELECT 1 FROM download_queue WHERE status='queued' "
+                "AND pause_requested=0 AND not_before<=CAST(strftime('%s','now') AS REAL) "
+                f"AND NOT {_FLIKS_CHECK})",
+                (queue_id,),
+            ).rowcount
         )
 
 
@@ -895,7 +933,7 @@ def claim_next_queued():
         item = _row(
             conn,
             "SELECT * FROM download_queue WHERE status='queued' AND pause_requested=0 AND not_before<=CAST(strftime('%s','now') AS REAL) "
-            "ORDER BY position ASC,id ASC LIMIT 1",
+            f"ORDER BY {_FLIKS_CHECK},position ASC,id ASC LIMIT 1",
         )
         if item is None:
             return None
@@ -1171,7 +1209,9 @@ def move_queue_item(queue_id, direction):
         comparison, order = ("<", "DESC") if direction == "up" else (">", "ASC")
         neighbour = _row(
             conn,
+            # Fliks' checks are not in the list, so an item never swaps with one.
             f"SELECT id, position FROM download_queue WHERE status = 'queued' "
+            f"AND NOT {_FLIKS_CHECK} "
             f"AND position {comparison} ? ORDER BY position {order} LIMIT 1",
             (item["position"],),
         )

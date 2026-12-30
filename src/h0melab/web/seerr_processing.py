@@ -18,6 +18,12 @@ class ProviderSearchUnavailable(ReviewRequired):
     """An incomplete source search must not become an automatic selection."""
 
 
+class SiteHits(list):
+    """Search hits of a title; `incomplete` when a site could not be asked."""
+
+    incomplete = False
+
+
 def stopped(item):
     """Honor controls after blocking metadata calls and before any download."""
     current = db.get_queue_item(item["id"])
@@ -120,7 +126,8 @@ def candidates(identity):
                         identity, enriched
                     )
                     found[hit["url"]] = enriched
-    hits = list(found.values())
+    hits = SiteHits(found.values())
+    hits.incomplete = search_failed
     if search_failed and not any(hit["assessment"]["eligible"] for hit in hits):
         raise ProviderSearchUnavailable(
             "Provider search failed; retry after checking provider availability"
@@ -307,7 +314,7 @@ def _series_plan(item, identity, request, seasons, canonical_seasons, ranked, ch
     """Take the first usable source in priority order; fill gaps from the next ones."""
     primary = first = None
     for hit in ranked:
-        if stopped(item):
+        if stopped(item) or db.yield_to_download(item["id"]):
             return None
         manual = chosen is not None and hit["url"] == chosen["url"]
         mappings = (request.get("episode_mapping") or []) if manual else []
@@ -482,8 +489,13 @@ def prepare(item):
                 identity_status="confirmed",
             )
             return True
-        hits = candidates(identity)
-        if stopped(item):
+        if payload.get("event") == "FLIKS_PLUGIN_GRAB":
+            from . import fliks_plugin
+
+            hits = fliks_plugin.site_hits(identity)
+        else:
+            hits = candidates(identity)
+        if stopped(item) or db.yield_to_download(item["id"]):
             return False
         selected_url = request.get("selected_url") or ""
         if selected_url and request.get("review_reason"):

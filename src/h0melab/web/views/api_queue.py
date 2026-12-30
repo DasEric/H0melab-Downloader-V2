@@ -274,7 +274,8 @@ def list_queue():
     documented API has always done and what scripts expect. Pass any of the
     paging parameters and you get one page plus the totals the pager needs.
     Paged rows leave out `episodes`, the largest column by far and one the list
-    never displays; fetch the queue unpaged if you need it.
+    never displays; fetch the queue unpaged if you need it. Titles Fliks asked
+    for that are still being looked up come as `checks` instead of rows.
     """
     from ...models.common.common import get_ffmpeg_progress
 
@@ -321,6 +322,7 @@ def list_queue():
             "limit": limit,
             "offset": offset,
             "counts": db.queue_counts(),
+            "checks": db.fliks_checks(),
             "ffmpeg_progress": progress,
             "episode_progress": progress,
         }
