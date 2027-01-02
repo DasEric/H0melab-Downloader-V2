@@ -218,6 +218,26 @@ def test_only_an_all_round_failure_marks_the_item_failed(queue_item, run_worker)
     assert len(json.loads(item["errors"])) == 2
 
 
+def test_a_browser_check_ends_the_item_at_once(queue_item, run_worker):
+    """All episodes sit behind the same check, so none of the others is tried."""
+    queue_id = queue_item(episodes=["https://x/ep1", "https://x/ep2", "https://x/ep3"])
+    db.set_queue_status(queue_id, "running")
+    calls = run_worker(
+        queue_id,
+        behaviour=lambda url: (
+            common.BrowserCheckError("aniworld.to") if url.endswith("ep2") else None
+        ),
+    )
+
+    assert [call["url"] for call in calls] == ["https://x/ep1", "https://x/ep2"]
+    item = db.get_queue_item(queue_id)
+    assert item["status"] == "failed", "the skipped episodes are still missing"
+    assert item["current_episode"] == 1
+    (error,) = json.loads(item["errors"])
+    assert error["browser_check"] == "aniworld.to"
+    assert db.requeue_item(queue_id) is True
+
+
 def test_a_failed_item_can_be_retried_and_then_works(queue_item, run_worker):
     queue_id = queue_item(episodes=["https://x/ep1"])
     db.set_queue_status(queue_id, "running")

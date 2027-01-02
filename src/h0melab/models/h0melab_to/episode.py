@@ -5,7 +5,6 @@ from html import unescape
 from pathlib import Path
 
 from ...config import (
-    GLOBAL_SESSION,
     H0MELAB_EPISODE_PATTERN,
     LANG_KEY_MAP,
     LANG_LABELS,
@@ -24,7 +23,7 @@ from ..common.common import (
 from ..common.common import (
     watch as episode_watch,
 )
-from .urls import absolute_url, canonical_url, fetch_html
+from .urls import absolute_url, canonical_url, fetch_html, get
 
 # One hoster link of the episode page, e.g.
 # <button type="button" class="link-box dropdown-item hb-item hb-host-item"
@@ -172,9 +171,7 @@ class AniworldEpisode:
         if self.__provider_url is None:
             from urllib.parse import urlparse
 
-            response = GLOBAL_SESSION.get(self.redirect_url, timeout=15)
-            response.raise_for_status()
-            provider_url = response.url
+            provider_url = get(self.redirect_url).url
             parsed_provider = urlparse((provider_url or "").strip())
             redirect_netloc = urlparse(self.redirect_url).netloc
             if (

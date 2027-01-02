@@ -172,6 +172,7 @@ def _process(item):
     selected_path = paths.target_path(item["language"], item.get("custom_path_id"))
     errors = []
     all_existing = True
+    blocked = False
 
     start_index = max(0, min(int(item.get("current_episode") or 0), len(entries)))
     for index, entry in _queued_entries(entries, start_index):
@@ -355,7 +356,7 @@ def _process(item):
                 clear_episode_download_context()
         except Exception as exc:
             captcha._local.queue_id = None
-            from ..models.common.common import DownloadPaused
+            from ..models.common.common import BrowserCheckError, DownloadPaused
 
             if item.get("source") == "seerr":
                 from .seerr_matching import IdentityReviewRequired
@@ -397,6 +398,9 @@ def _process(item):
                 else:
                     logger.error("Download failed for %s: %s", url, exc)
                     failure = {"url": url, "error": str(exc)}
+                    if isinstance(exc, BrowserCheckError):
+                        failure["browser_check"] = exc.site
+                        blocked = True
                 errors.append(failure)
                 db.update_queue_errors(queue_id, errors)
 
@@ -433,11 +437,16 @@ def _process(item):
             if everything_done and item.get("source") == "discord":
                 _notify_discord(item)
             return
+        if blocked:
+            # The other episodes sit behind the same check. Asking for each of
+            # them only keeps the queue busy and the site annoyed.
+            break
 
-    db.update_queue_progress(queue_id, len(entries), "")
+    db.update_queue_progress(queue_id, index if blocked else len(entries), "")
     status = (
         "failed"
-        if errors and (item.get("source") == "seerr" or len(errors) == len(entries))
+        if blocked
+        or (errors and (item.get("source") == "seerr" or len(errors) == len(entries)))
         else "completed"
     )
     if item.get("source") != "seerr":

@@ -1776,6 +1776,7 @@ body[data-site="htv"] {
 .queue-errors ul {
   margin: 6px 0 0 16px;
   color: var(--text-muted);
+  overflow-wrap: anywhere; /* error texts can hold long links */
 }
 
 /* ===== Captcha ===== */

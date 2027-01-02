@@ -9,10 +9,14 @@ goes to the new form.
 
 import re
 
+from niquests import HTTPError
+
 try:
     from ...config import GLOBAL_SESSION
 except ImportError:
     from h0melab.config import GLOBAL_SESSION
+
+from ..common.common import BrowserCheckError
 
 BASE_URL = "https://aniworld.to"
 
@@ -72,7 +76,17 @@ def absolute_url(href):
     return href if href.startswith("http") else BASE_URL + href
 
 
+def get(url):
+    """Load one AniWorld URL, naming the browser check if that is what answers."""
+    response = GLOBAL_SESSION.get(url, timeout=15)
+    try:
+        response.raise_for_status()
+    except HTTPError:
+        if "/.well-known/ddos-guard/" in (response.text or ""):
+            raise BrowserCheckError("aniworld.to") from None
+        raise
+    return response
+
+
 def fetch_html(url):
-    response = GLOBAL_SESSION.get(page_url(url), timeout=15)
-    response.raise_for_status()
-    return response.text
+    return get(page_url(url)).text

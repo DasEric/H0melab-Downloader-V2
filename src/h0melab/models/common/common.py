@@ -389,6 +389,11 @@ def _publish_queue_provider(provider_name):
         logger.debug(f"Could not publish active provider {provider_name}: {exc}")
 
 
+def _without_query(text):
+    """Shorten links in an error: their signed tokens are long and help nobody."""
+    return re.sub(r"(https?://[^\s?]+)\?[^\s;]*", r"\1", text)
+
+
 def _get_provider_attempt_order(self):
     provider_order = []
     provider_method = getattr(self, "provider_attempt_order", None)
@@ -407,7 +412,8 @@ def _get_provider_attempt_order(self):
 
 def _build_provider_failure_message(action_name, provider_errors):
     details = "; ".join(
-        f"{provider}: {error}" for provider, error in provider_errors.items()
+        f"{provider}: {_without_query(str(error))}"
+        for provider, error in provider_errors.items()
     )
     if len(provider_errors) == 1:
         return (
@@ -451,6 +457,8 @@ def _resolve_stream_url_with_fallback(self, action_name):
             _set_selected_provider(self, provider_name)
             _reset_provider_resolution_cache(self)
             return self.stream_url, provider_name
+        except BrowserCheckError:
+            raise
         except Exception as exc:
             provider_errors[provider_name] = exc
             logger.warning(
@@ -636,6 +644,17 @@ class DownloadCancelled(Exception):
 
 class DownloadPaused(Exception):
     """Raised when a queue transfer stopped at a resumable checkpoint."""
+
+
+class BrowserCheckError(RuntimeError):
+    """A site only lets real browsers in, so every hoster on it fails alike."""
+
+    def __init__(self, site):
+        self.site = site
+        super().__init__(
+            f"{site} checks for a real browser (DDoS-Guard) and does not let the "
+            "downloader in. Use another site for this title or retry later."
+        )
 
 
 def _raise_for_queue_control():
@@ -2181,6 +2200,16 @@ def download(self):
                 # after the queue item is resumed.
                 raise
 
+            except BrowserCheckError:
+                # Every hoster link of the site sits behind the same check.
+                _cleanup_episode_download(self)
+                _remove_empty_dirs(
+                    self._folder_path,
+                    self._base_folder,
+                    protected=getattr(self, "selected_path", None),
+                )
+                raise
+
             except Exception as e:
                 _cleanup_episode_download(self)
 
@@ -2291,6 +2320,8 @@ def watch(self):
                 if process.returncode != 0:
                     raise RuntimeError(f"player exited with code {process.returncode}")
                 return
+            except BrowserCheckError:
+                raise
             except Exception as e:
                 provider_errors[provider_name] = e
                 logger.warning(

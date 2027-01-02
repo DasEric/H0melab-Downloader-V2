@@ -5,11 +5,15 @@ The site dropped "/stream" from its series links and moved the movies from
 title, so these also pin the mapping between the two forms.
 """
 
-import pytest
+from types import SimpleNamespace
 
-from h0melab.config import Audio, Subtitles
+import pytest
+from niquests import HTTPError
+
+from h0melab.config import GLOBAL_SESSION, Audio, Subtitles
+from h0melab.models.common import common
 from h0melab.models.h0melab_to import AniworldEpisode, AniworldSeason, AniworldSeries
-from h0melab.models.h0melab_to.urls import canonical_url, page_url
+from h0melab.models.h0melab_to.urls import canonical_url, fetch_html, page_url
 
 SERIES = "https://aniworld.to/anime/stream/naruto"
 
@@ -214,4 +218,87 @@ def test_episode_titles_and_hosters_are_read_off_the_page():
     }
     assert episode.provider_link("German Dub", "VOE") == (
         "https://aniworld.to/r?t=voe-de&x=1"
+    )
+
+
+# What AniWorld's hoster links answer while DDoS-Guard checks the visitor.
+BROWSER_CHECK_PAGE = """<!doctype html><html><head><title>DDoS-Guard</title>
+<script defer="defer" src="/.well-known/ddos-guard/js-challenge/index.js"></script>
+</head><body data-ddg-origin="true"></body></html>"""
+
+
+@pytest.fixture
+def refused(monkeypatch):
+    """Let every AniWorld request answer 403 with the given page."""
+
+    def setup(html):
+        calls = []
+
+        def refuse():
+            raise HTTPError("403 Client Error: Forbidden")
+
+        def get(url, **kwargs):
+            calls.append(url)
+            return SimpleNamespace(url=url, text=html, raise_for_status=refuse)
+
+        monkeypatch.setattr(GLOBAL_SESSION, "get", get)
+        return calls
+
+    return setup
+
+
+def _episode_with_hosters():
+    episode = AniworldEpisode(
+        f"{SERIES}/staffel-1/episode-1",
+        selected_language="German Dub",
+        selected_provider="VOE",
+    )
+    episode._AniworldEpisode__html = EPISODE_PAGE
+    return episode
+
+
+def test_the_browser_check_is_named_instead_of_a_bare_403(refused):
+    refused(BROWSER_CHECK_PAGE)
+    with pytest.raises(common.BrowserCheckError, match="aniworld.to") as caught:
+        _ = _episode_with_hosters().provider_url
+    assert caught.value.site == "aniworld.to"
+    assert "/r?t=" not in str(caught.value)
+
+    with pytest.raises(common.BrowserCheckError):
+        fetch_html(SERIES)
+
+
+def test_any_other_403_stays_an_http_error(refused):
+    refused("<h1>Forbidden</h1>")
+    with pytest.raises(HTTPError):
+        _ = _episode_with_hosters().provider_url
+
+
+def test_the_browser_check_ends_the_download_after_one_request(
+    refused, monkeypatch, tmp_path
+):
+    calls = refused(BROWSER_CHECK_PAGE)
+    episode = _episode_with_hosters()
+    episode._series = SimpleNamespace(
+        title_cleaned="Naruto", release_year="2002", imdb="tt0409591"
+    )
+    episode._season = SimpleNamespace(season_number=1)
+    episode.selected_path = str(tmp_path)
+    monkeypatch.setattr(common.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(
+        common, "_get_provider_attempt_order", lambda _: ("VOE", "Filemoon")
+    )
+    with pytest.raises(common.BrowserCheckError):
+        episode.download()
+    assert calls == ["https://aniworld.to/r?t=voe-de&x=1"]
+
+
+def test_failure_messages_leave_out_the_signed_part_of_a_link():
+    link = "https://aniworld.to/r?t=eyJpdiI6Ijk3%3D%3D"
+    message = common._build_provider_failure_message(
+        "Download", {"VOE": f"403 for url: {link}", "Vidmoly": f"403 for url: {link}"}
+    )
+    assert message == (
+        "Download failed for all providers. VOE: 403 for url: https://aniworld.to/r; "
+        "Vidmoly: 403 for url: https://aniworld.to/r"
     )

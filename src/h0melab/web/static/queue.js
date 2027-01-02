@@ -170,6 +170,15 @@
     true // toggle does not bubble
   );
 
+  function errorText(entry) {
+    if (!entry.browser_check) return entry.error || "";
+    return t(
+      "queue.browser_check",
+      "{site} checks for a real browser and does not let the downloader in. The other episodes were skipped. Use another site for this title or retry later.",
+      { site: entry.browser_check }
+    );
+  }
+
   function renderErrors(item) {
     let errors = [];
     try {
@@ -182,7 +191,7 @@
     const captcha = errors.find((entry) => entry.captcha_url);
     const rows = errors
       .slice(0, 8)
-      .map((entry) => `<li>${esc(entry.error || "")}</li>`)
+      .map((entry) => `<li>${esc(errorText(entry))}</li>`)
       .join("");
 
     let markup = `<details class="queue-errors" data-errors-for="${item.id}"${openErrors.has(item.id) ? " open" : ""}><summary>${t("queue.errors", "Errors")} (${errors.length})</summary><ul>${rows}</ul></details>`;

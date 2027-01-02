@@ -223,6 +223,7 @@
       "queue.solve_captcha": "Captcha lösen",
       "queue.open_captcha": "Captcha im Browser lösen",
       "queue.errors": "Fehler",
+      "queue.browser_check": "{site} prüft, ob ein echter Browser zugreift, und lässt den Downloader nicht durch. Die übrigen Episoden wurden übersprungen. Nimm für diesen Titel eine andere Seite oder versuch es später noch einmal.",
       "queue.episode_of": "Episode {current} von {total}",
       "queue.looking_up": "Quellen werden gesucht",
       "queue.checks": "Fliks fragt nach fehlenden Titeln, die Seiten werden geprüft: {titles}. In die Warteschlange kommt nur, was es dort wirklich gibt.",
