@@ -1,8 +1,11 @@
 import os
 import platform
+import re
 import shutil
+import socket
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -432,13 +435,52 @@ def get_syncplay_path() -> Path:
 # -----------------------------
 # Testing
 # -----------------------------
+def _x_display_alive(display) -> bool:
+    """Whether an X server is actually reachable on *display* (e.g. ":99").
+
+    A set DISPLAY is not proof the server is up: after a container restart the
+    lock/socket for :99 can linger while Xvfb is dead, so trusting the env var
+    leaves every browser launch failing with "Missing X server". This connects
+    to the X11 unix socket to tell a live server from a stale socket. A non-local
+    display (TCP, e.g. "host:0") is assumed intentional and reported alive.
+    """
+    match = re.match(r":(\d+)", display or "")
+    if not match:
+        return bool(display)  # remote/non-standard — leave it to the caller
+    sock_path = f"/tmp/.X11-unix/X{match.group(1)}"
+    if not os.path.exists(sock_path):
+        return False
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(1)
+        probe.connect(sock_path)
+        return True
+    except OSError:
+        return False  # stale socket, no server behind it
+    finally:
+        probe.close()
+
+
 def _ensure_xvfb():
-    """On headless Linux: install Xvfb if missing and start a virtual display on :99."""
+    """On headless Linux: make sure a usable X display is up, starting Xvfb on
+    :99 if none is reachable.
+
+    DISPLAY being set is not enough — the server behind it may be dead (a stale
+    :99 lock/socket after a container restart is a common cause), so the display
+    is probed and Xvfb is (re)started when it is not actually answering.
+    """
     if PLATFORM != "Linux":
         return
-    if os.environ.get("DISPLAY"):
-        return
+    display = os.environ.get("DISPLAY")
+    if display and _x_display_alive(display):
+        return  # a working X server is already there
     _log = get_logger(__name__)
+    if display:
+        _log.warning(
+            "DISPLAY=%s is set but no X server is answering on it — "
+            "starting a fresh Xvfb on :99",
+            display,
+        )
     if not shutil.which("Xvfb"):
         if auto_install_disabled():
             _log.warning(
@@ -457,13 +499,25 @@ def _ensure_xvfb():
         except (subprocess.CalledProcessError, FileNotFoundError) as e:
             _log.warning(f"Could not install Xvfb: {e}")
             return
-    _log.info("No DISPLAY found — starting Xvfb on :99")
+    # Clear a stale lock/socket so Xvfb does not refuse with "Server is already
+    # active for display 99" when an earlier instance left them behind.
+    for stale in ("/tmp/.X99-lock", "/tmp/.X11-unix/X99"):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass
+    _log.info("Starting Xvfb on :99")
     subprocess.Popen(
         ["Xvfb", ":99", "-screen", "0", "1280x720x24", "-nolisten", "tcp"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     os.environ["DISPLAY"] = ":99"
+    # Give the server a moment to create its socket before the first launch.
+    for _ in range(50):
+        if _x_display_alive(":99"):
+            break
+        time.sleep(0.1)
 
 
 def _default_playwright_browsers_path() -> Path:
