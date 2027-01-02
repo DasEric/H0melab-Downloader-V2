@@ -257,8 +257,14 @@ def _episode_with_hosters():
     return episode
 
 
-def test_the_browser_check_is_named_instead_of_a_bare_403(refused):
+def test_the_browser_check_is_named_when_the_browser_cannot_resolve_it(
+    refused, monkeypatch
+):
     refused(BROWSER_CHECK_PAGE)
+    # The browser can't follow the /r redirect (e.g. timed out): keep it None.
+    monkeypatch.setattr(
+        "h0melab.playwright.captcha.resolve_aniworld_redirect", lambda url: None
+    )
     with pytest.raises(common.BrowserCheckError, match="aniworld.to") as caught:
         _ = _episode_with_hosters().provider_url
     assert caught.value.site == "aniworld.to"
@@ -266,6 +272,26 @@ def test_the_browser_check_is_named_instead_of_a_bare_403(refused):
 
     with pytest.raises(common.BrowserCheckError):
         fetch_html(SERIES)
+
+
+def test_the_r_redirect_is_resolved_in_a_browser(refused, monkeypatch):
+    """The /r redirect is DDoS-Guard-gated, so it is followed in a real browser
+    and the provider URL it lands on becomes the provider_url."""
+    refused(BROWSER_CHECK_PAGE)
+    provider = "https://michelewrongrise.com/e/yz4e7onadtqb"
+    seen = []
+
+    def fake_resolve(url):
+        seen.append(url)
+        return provider
+
+    monkeypatch.setattr(
+        "h0melab.playwright.captcha.resolve_aniworld_redirect", fake_resolve
+    )
+
+    assert _episode_with_hosters().provider_url == provider
+    # It was handed the /r redirect for the selected provider to follow.
+    assert seen == ["https://aniworld.to/r?t=voe-de&x=1"]
 
 
 def test_any_other_403_stays_an_http_error(refused):
@@ -278,6 +304,9 @@ def test_the_browser_check_ends_the_download_after_one_request(
     refused, monkeypatch, tmp_path
 ):
     calls = refused(BROWSER_CHECK_PAGE)
+    monkeypatch.setattr(
+        "h0melab.playwright.captcha.resolve_aniworld_redirect", lambda url: None
+    )
     episode = _episode_with_hosters()
     episode._series = SimpleNamespace(
         title_cleaned="Naruto", release_year="2002", imdb="tt0409591"

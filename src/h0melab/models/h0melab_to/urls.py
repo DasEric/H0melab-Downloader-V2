@@ -77,7 +77,14 @@ def absolute_url(href):
 
 
 def get(url):
-    """Load one AniWorld URL, naming the browser check if that is what answers."""
+    """Load one AniWorld URL, naming the browser check if that is what answers.
+
+    Pages (series/season/episode) are served straight to the session once
+    DDoS-Guard's cookies are set, so only the /r?t=... redirect trips the check
+    in practice. That case is resolved in a real browser one level up, in
+    AniworldEpisode.provider_url, which catches the BrowserCheckError raised
+    here; anything else the check fronts is reported to the user.
+    """
     response = GLOBAL_SESSION.get(url, timeout=15)
     try:
         response.raise_for_status()

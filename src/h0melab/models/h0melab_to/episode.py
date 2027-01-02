@@ -14,6 +14,7 @@ from ...config import (
 )
 from ...extractors import provider_functions
 from ..common import ProviderData, check_downloaded, existing_title_folder
+from ..common.common import BrowserCheckError
 from ..common.common import (
     download as episode_download,
 )
@@ -171,7 +172,15 @@ class AniworldEpisode:
         if self.__provider_url is None:
             from urllib.parse import urlparse
 
-            provider_url = get(self.redirect_url).url
+            try:
+                provider_url = get(self.redirect_url).url
+            except BrowserCheckError:
+                # Only the /r redirect is gated by DDoS-Guard (the pages are
+                # served fine), and its per-request check can't be cleared with
+                # cookies — so follow the redirect in a real browser instead.
+                provider_url = self.__resolve_redirect_in_browser()
+                if not provider_url:
+                    raise
             parsed_provider = urlparse((provider_url or "").strip())
             redirect_netloc = urlparse(self.redirect_url).netloc
             if (
@@ -185,6 +194,13 @@ class AniworldEpisode:
                 )
             self.__provider_url = provider_url
         return self.__provider_url
+
+    def __resolve_redirect_in_browser(self):
+        """Resolve the DDoS-Guard-gated /r redirect in a real browser and return
+        the provider URL it lands on (None if it could not be resolved)."""
+        from ...playwright.captcha import resolve_aniworld_redirect
+
+        return resolve_aniworld_redirect(self.redirect_url)
 
     @property
     def stream_url(self):

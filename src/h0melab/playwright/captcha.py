@@ -1609,6 +1609,130 @@ def _solve_captcha_cli(url: str):
             return None
 
 
+def resolve_aniworld_redirect(redirect_url: str):
+    """Follow an aniworld.to ``/r?t=...`` redirect in a real browser and return
+    the provider embed URL it lands on (e.g. a voe.sx alias like
+    ``michelewrongrise.com/e/...``), or None on timeout/failure.
+
+    aniworld.to answers a plain HTTP request to ``/r`` with a per-request
+    DDoS-Guard ``view.js`` proof-of-work that the ``__ddg*`` clearance cookies do
+    not satisfy (the pages themselves are served fine, only this redirect is
+    gated). So the redirect has to be followed inside a browser that actually
+    runs the challenge: its JavaScript clears on its own — no click — and the
+    page then navigates on to the provider, which we read off ``page.url``.
+
+    Headed (off-screen) like the other solvers, since the check does not clear
+    in headless Chromium. Serialised on ``_captcha_lock`` so concurrent episodes
+    do not each spawn a browser at once.
+
+    Used by: h0melab.models.h0melab_to.episode.AniworldEpisode.provider_url,
+    after get() raises BrowserCheckError on the /r redirect.
+    """
+    try:
+        from patchright.sync_api import sync_playwright
+    except ImportError:
+        raise RuntimeError(
+            "patchright ist nicht installiert. "
+            "Bitte installieren mit: pip install patchright && patchright install chromium"
+        )
+
+    from urllib.parse import urlparse
+
+    from ..logger import get_logger
+    from ..models.common.common import (
+        DownloadCancelled,
+        DownloadPaused,
+        _raise_for_queue_control,
+    )
+
+    logger = get_logger(__name__)
+    home = urlparse(redirect_url).netloc.lower().removeprefix("www.")
+
+    def _left_site(u) -> bool:
+        """True once navigation has reached a real provider host — off the
+        episode site, and not the DDoS-Guard or CAPTCHA infrastructure."""
+        if not isinstance(u, str) or not u:
+            return False
+        try:
+            parsed = urlparse(u)
+        except ValueError:
+            return False
+        netloc = parsed.netloc.lower().removeprefix("www.")
+        return (
+            parsed.scheme in ("http", "https")
+            and bool(parsed.hostname)
+            and netloc != home
+            and not netloc.endswith("ddos-guard.net")
+            and not _is_captcha_infra_url(u)
+        )
+
+    with _captcha_lock:
+        global _captcha_state
+        with _captcha_state_lock:
+            _captcha_state = {
+                "url": redirect_url,
+                "started_at": _time.time(),
+                "solved": False,
+            }
+
+        logger.warning(
+            "AniWorld /r redirect is behind DDoS-Guard — resolving in a browser"
+        )
+
+        try:
+            from ..autodeps import _ensure_xvfb
+
+            _ensure_xvfb()
+            with sync_playwright() as p:
+                handle = _launch_browser_context(
+                    p, offscreen=not _env_flag("H0MELAB_CAPTCHA_VISIBLE")
+                )
+                context = handle.context
+                _inject_session_cookies(context, redirect_url)
+                page = context.new_page()
+                _attach_debug_listeners(page, logger)
+                page.goto(redirect_url, wait_until="domcontentloaded")
+                _focus_page(page)
+                _sync_session_user_agent(page)
+
+                final_url = None
+                start = _time.time()
+                while _time.time() - start < _captcha_timeout(90):
+                    _raise_for_queue_control()
+                    if _left_site(page.url):
+                        # Give any follow-on provider redirect (voe.sx -> alias
+                        # domain) a moment to settle, then read the final URL.
+                        landed = page.url
+                        page.wait_for_timeout(1500)
+                        final_url = page.url if _left_site(page.url) else landed
+                        break
+                    page.wait_for_timeout(500)
+
+                if final_url:
+                    _export_session_cookies(context)
+                    logger.info("AniWorld redirect resolved in browser")
+                else:
+                    logger.warning(
+                        "AniWorld /r redirect did not resolve before timeout"
+                    )
+
+                handle.close()
+
+            with _captcha_state_lock:
+                _captcha_state = None
+            return final_url
+
+        except (DownloadCancelled, DownloadPaused):
+            with _captcha_state_lock:
+                _captcha_state = None
+            raise
+        except Exception:
+            logger.exception("Error while resolving the AniWorld /r redirect")
+            with _captcha_state_lock:
+                _captcha_state = None
+            return None
+
+
 class CaptchaSession:
     """Holds state for an in-progress interactive captcha solve (web UI mode)."""
 
